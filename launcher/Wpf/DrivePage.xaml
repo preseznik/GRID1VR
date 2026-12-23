@@ -1,0 +1,43 @@
+<g:SettingsPage x:Class="GRID1VR.Wpf.DrivePage" x:ClassModifier="internal" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:g="clr-namespace:GRID1VR.Wpf">
+  <StackPanel>
+    <g:PageHead Title="Drive" Topic="Drive"/>
+    <g:Section x:Name="GameSection" Header="Race Driver: GRID"><StackPanel>
+      <DockPanel>
+        <Button x:Name="ChooseFolder" DockPanel.Dock="Right" Content="Choose folder…" Margin="10,0,0,0" Click="ChooseClick"/>
+        <ComboBox x:Name="Folder" AutomationProperties.Name="GRID folder" SelectionChanged="FolderChanged"/>
+      </DockPanel>
+      <DockPanel Margin="0,12,0,0"><g:Lamp x:Name="GameLamp" DockPanel.Dock="Left" VerticalAlignment="Top" Margin="0,2,10,0"/><TextBlock x:Name="GameText" Style="{DynamicResource Text}"/></DockPanel>
+      <Button x:Name="OpenFolder" Style="{DynamicResource Link}" Margin="26,4,0,0" Content="Open the folder" Click="OpenFolderClick"/>
+    </StackPanel></g:Section>
+    <g:Section x:Name="KeysSection" Header="In the headset"><StackPanel>
+      <ItemsControl x:Name="KeyList" Focusable="False">
+        <ItemsControl.ItemTemplate><DataTemplate>
+          <Grid Margin="0,0,0,10"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <Border Style="{DynamicResource KeyCap}" HorizontalAlignment="Left" VerticalAlignment="Top"><TextBlock Text="{Binding Id}" FontFamily="{DynamicResource Head}" FontSize="13.5"/></Border>
+            <TextBlock Grid.Column="1" Text="{Binding Label}" Style="{DynamicResource Text}" Margin="0,3,0,0"/>
+          </Grid>
+        </DataTemplate></ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <Button x:Name="ChangeKeys" Style="{DynamicResource Link}" Margin="150,2,0,0" Content="Change them under Controls" Click="KeysClick"/>
+    </StackPanel></g:Section>
+    <g:Section x:Name="RunSection" Header="While GRID runs"><StackPanel>
+      <g:Option x:Name="SkipIntro" Content="Skip the intro film" Note="GRID opens on its title screen sooner. The films before the events still play."/>
+      <g:Option x:Name="BackgroundPlay" Content="Keep going behind other windows" Note="A VR dashboard, a chat or this launcher in front does not stop the race, the sound or your wheel. The keyboard drives GRID only while it is in front." Margin="0"/>
+    </StackPanel></g:Section>
+    <g:Section x:Name="MonitorSection" Header="On the monitor" Closed="True"><StackPanel>
+      <TextBlock Style="{DynamicResource Hint}" Margin="0,0,0,16" Text="For Launch on the monitor. What you choose here is written into GRID's own settings and stays there. A VR session has its own under Graphics and puts these back."/>
+      <g:Columns MinColumn="250">
+        <StackPanel><TextBlock Style="{DynamicResource Field}" Text="Resolution"/><ComboBox x:Name="Resolution" AutomationProperties.Name="Monitor resolution"/></StackPanel>
+        <StackPanel><TextBlock Style="{DynamicResource Field}" Text="Refresh rate in fullscreen"/><ComboBox x:Name="Refresh" AutomationProperties.Name="Monitor refresh rate" SelectionChanged="RefreshChanged"/></StackPanel>
+        <StackPanel><TextBlock Style="{DynamicResource Field}" Text="Display"/><g:Segments x:Name="Display" AutomationProperties.Name="Display"/></StackPanel>
+        <StackPanel><TextBlock Style="{DynamicResource Field}" Text="Vertical sync"/><g:Segments x:Name="Vsync" AutomationProperties.Name="Vertical sync"/></StackPanel>
+      </g:Columns>
+      <TextBlock Style="{DynamicResource Field}" Margin="0,16,0,6" Text="Graphics quality"/><g:Segments x:Name="Quality" AutomationProperties.Name="Monitor graphics quality"/>
+      <TextBlock Style="{DynamicResource Field}" Margin="0,16,0,6" Text="Antialiasing"/><g:Segments x:Name="Msaa" AutomationProperties.Name="Monitor antialiasing"/>
+    </StackPanel></g:Section>
+    <g:Section x:Name="PhotosSection" Header="3D photos"><StackPanel>
+      <TextBlock x:Name="PhotosText" Style="{DynamicResource Text}"/>
+      <Button x:Name="OpenPhotos" Margin="0,12,0,0" HorizontalAlignment="Left" Content="Open photos" Click="PhotosClick"/>
+    </StackPanel></g:Section>
+  </StackPanel>
+</g:SettingsPage>

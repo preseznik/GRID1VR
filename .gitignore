@@ -1,0 +1,26 @@
+.deps/
+build/
+artifacts/
+**/bin/
+**/obj/
+__pycache__/
+*.user
+*.log
+.vs/
+
+# Same publishing rule as the sibling mods: only what builds the mod and its installer is published.
+# Development notes, screenshots, tests and diagnostic tools stay in the local checkout.
+/docs/
+/tests/
+/AGENTS.md
+/tools/*
+!/tools/bootstrap.ps1
+!/tools/build.ps1
+!/tools/package.ps1
+!/tools/verify-package.ps1
+!/tools/install-check.ps1
+!/tools/publish-release.ps1
+!/tools/generate_exports.py
+!/tools/make-launcher-icon.ps1
+!/tools/driving-input/
+/tools/driving-input/axes_test.cpp

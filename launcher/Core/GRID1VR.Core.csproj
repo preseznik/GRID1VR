@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Everything the launcher does apart from its window: settings, the game session (staging,
+       restore), runtimes, presets, updates. No UI framework here. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>GRID1VR</RootNamespace>
+    <AssemblyName>GRID1VR.Core</AssemblyName>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <!-- No folders of the PC it was built on inside the program. -->
+    <PathMap>$(MSBuildThisFileDirectory)=/launcher/Core/</PathMap>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="GRID1VR" />
+    <InternalsVisibleTo Include="GRID1VR.Tests" />
+  </ItemGroup>
+</Project>

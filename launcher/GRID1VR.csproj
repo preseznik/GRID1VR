@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The launcher: a WPF window (Wpf\) over Core\GRID1VR.Core.csproj, as one self-contained exe. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <EnableDefaultApplicationDefinition>false</EnableDefaultApplicationDefinition>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>GRID1VR</RootNamespace>
+    <AssemblyName>GRID1VR</AssemblyName>
+    <Product>GRID 1 VR</Product>
+    <Description>GRID 1 VR</Description>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- Drawn by tools\make-launcher-icon.ps1: the exe's, the window's and the shortcuts' icon. -->
+    <ApplicationIcon>assets\GRID1VR.ico</ApplicationIcon>
+    <Version>0.1.0</Version>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PublishSingleFile>true</PublishSingleFile>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <SelfContained>true</SelfContained>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- No folders of the PC it was built on inside the program. -->
+    <PathMap>$(MSBuildThisFileDirectory)=/launcher/</PathMap>
+    <!-- The native build's output folder (tools/build.ps1). -->
+    <NativeBin Condition="'$(NativeBin)' == ''">..\build\native\bin</NativeBin>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="Core\**" />
+    <None Remove="Core\**" />
+    <Page Remove="Core\**" />
+    <ProjectReference Include="Core\GRID1VR.Core.csproj" />
+    <InternalsVisibleTo Include="GRID1VR.Tests" />
+    <!-- UseWPF drops this one from the implicit usings. -->
+    <Using Include="System.IO" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Remove="assets\**" />
+    <Resource Include="assets\GRID1VR.ico" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The d3d9.dll proxy, put into the game folder for each session. -->
+    <Content Condition="Exists('$(NativeBin)\d3d9.dll')" Include="$(NativeBin)\d3d9.dll" Link="renderer\d3d9.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <!-- What's new, in Help. -->
+    <Content Include="..\CHANGELOG.md;..\README.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+</Project>

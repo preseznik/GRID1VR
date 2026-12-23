@@ -1,0 +1,22 @@
+GRID 1 VR includes the following third-party software.
+
+MinHook (the renderer, renderer\d3d9.dll)
+  https://github.com/TsudaKageyu/minhook, commit c3fcafdc10146beb5919319d0683e44e3c30d537
+  Copyright (C) 2009-2017 Tsuda Kageyu; portions Copyright (c) 2008-2009 Vyacheslav Patkov.
+  BSD 2-Clause licence: MinHook-LICENSE.txt
+
+OpenXR loader (the renderer, renderer\d3d9.dll), from the OpenXR SDK
+  https://github.com/KhronosGroup/OpenXR-SDK, commit 75c53b6e853dc12c7b3c771edc9c9c841b15faaa
+  Copyright (c) 2017-2025 The Khronos Group Inc. and others.
+  Apache License 2.0: OpenXR-SDK-LICENSE-Apache-2.0.txt
+  Parts of the SDK are MIT licensed: OpenXR-SDK-MIT.txt
+  It includes JsonCpp (public domain / MIT): jsoncpp-LICENSE.txt
+
+.NET runtime and Windows Presentation Foundation (the launcher, GRID1VR.exe, published self-contained)
+  https://github.com/dotnet/runtime, https://github.com/dotnet/wpf
+  Copyright (c) .NET Foundation and Contributors.
+  MIT licence: dotnet-LICENSE.txt
+  The runtime's own third-party notices: dotnet-THIRD-PARTY-NOTICES.txt
+
+Race Driver: GRID and Codemasters are trademarks of their owners. GRID 1 VR is not affiliated
+with or endorsed by them, and contains no part of the game.

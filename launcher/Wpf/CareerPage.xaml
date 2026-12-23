@@ -1,0 +1,25 @@
+<g:SettingsPage x:Class="GRID1VR.Wpf.CareerPage" x:ClassModifier="internal" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:g="clr-namespace:GRID1VR.Wpf">
+  <StackPanel>
+    <g:PageHead Title="Career" Topic="Career"/>
+    <g:Section x:Name="CareersSection" Header="Careers"><StackPanel>
+      <TextBlock x:Name="CareerText" Style="{DynamicResource Text}" Margin="0,0,0,14" AutomationProperties.LiveSetting="Polite"/>
+      <ListBox x:Name="CareerList" AutomationProperties.Name="Careers" MaxHeight="318" Margin="0,0,0,16" SelectionChanged="CareerChosen">
+        <ListBox.ItemTemplate><DataTemplate>
+          <DockPanel Margin="0,3">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0" Visibility="{Binding Lamp}"><g:Lamp State="Good" VerticalAlignment="Center"/><TextBlock Text="In GRID" Margin="7,0,0,0" FontWeight="Normal"/></StackPanel>
+            <StackPanel><TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/><TextBlock Text="{Binding Line}" Style="{DynamicResource Hint}" FontWeight="Normal"/></StackPanel>
+          </DockPanel>
+        </DataTemplate></ListBox.ItemTemplate>
+      </ListBox>
+      <WrapPanel>
+        <Button x:Name="UseCareer" Content="Use this career" Margin="0,0,10,10" Click="UseClick"/><Button x:Name="NewCareer" Content="New career…" Margin="0,0,24,10" Click="NewClick"/>
+        <Button x:Name="CopyCareer" Style="{DynamicResource Link}" VerticalAlignment="Center" Content="Copy…" Margin="0,0,20,10" Click="CopyClick"/><Button x:Name="RenameCareer" Style="{DynamicResource Link}" VerticalAlignment="Center" Content="Rename…" Margin="0,0,20,10" Click="RenameClick"/><Button x:Name="DeleteCareer" Style="{DynamicResource Link}" VerticalAlignment="Center" Content="Delete…" Margin="0,0,0,10" Click="DeleteClick"/>
+      </WrapPanel>
+      <Button x:Name="UndoCareer" Style="{DynamicResource Link}" Margin="0,4,0,0" Click="UndoClick"/>
+    </StackPanel></g:Section>
+    <g:Section x:Name="CareerFilesSection" Header="Where they are kept" Closed="True"><StackPanel>
+      <TextBlock x:Name="CareerFiles" Style="{DynamicResource Text}"/>
+      <WrapPanel Margin="0,12,0,0"><Button x:Name="OpenCareers" Content="Open the careers" Margin="0,0,10,0" Click="OpenCareersClick"/><Button x:Name="OpenBackups" Content="Open the backups" Click="OpenBackupsClick"/></WrapPanel>
+    </StackPanel></g:Section>
+  </StackPanel>
+</g:SettingsPage>

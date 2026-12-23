@@ -1,0 +1,19 @@
+<UserControl x:Class="GRID1VR.Wpf.HelpPage" x:ClassModifier="internal" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:g="clr-namespace:GRID1VR.Wpf" Focusable="False" SizeChanged="Resized">
+  <StackPanel>
+    <DockPanel Margin="0,2,0,20" LastChildFill="False" MinHeight="26">
+      <g:WideText x:Name="Head" Text="Help" Size="19" VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level1"/>
+      <Button x:Name="Back" DockPanel.Dock="Right" Style="{DynamicResource Link}" VerticalAlignment="Center" Click="BackClick"/>
+    </DockPanel>
+    <Grid>
+      <Grid.ColumnDefinitions><ColumnDefinition x:Name="TopicColumn" Width="184"/><ColumnDefinition/></Grid.ColumnDefinitions>
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <ListBox x:Name="Topics" VerticalAlignment="Top" AutomationProperties.Name="Topics" SelectionChanged="TopicChosen"/>
+      <ComboBox x:Name="TopicBox" Grid.ColumnSpan="2" Visibility="Collapsed" AutomationProperties.Name="Topic" SelectedIndex="{Binding SelectedIndex, ElementName=Topics, Mode=TwoWay}"/>
+      <StackPanel x:Name="Pane" Grid.Column="1" Margin="26,0,0,0">
+        <TextBlock x:Name="TopicTitle" Style="{DynamicResource Heading}" FontSize="22" Margin="0,2,0,10" AutomationProperties.HeadingLevel="Level2" AutomationProperties.LiveSetting="Polite"/>
+        <RichTextBox x:Name="Reading" Style="{DynamicResource Reading}"/>
+        <WrapPanel x:Name="Links" Margin="0,14,0,0"><Button x:Name="ProjectPage" Content="Project page" Margin="0,0,10,0" Click="ProjectClick"/><Button x:Name="LogsButton" Content="Open logs" Click="LogsClick"/></WrapPanel>
+      </StackPanel>
+    </Grid>
+  </StackPanel>
+</UserControl>

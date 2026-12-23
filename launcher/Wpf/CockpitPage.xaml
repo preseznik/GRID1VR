@@ -1,0 +1,53 @@
+<g:SettingsPage x:Class="GRID1VR.Wpf.CockpitPage" x:ClassModifier="internal" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:g="clr-namespace:GRID1VR.Wpf">
+  <StackPanel>
+    <g:PageHead Title="Cockpit" Topic="Cockpit"/>
+    <g:Section x:Name="CameraSection" Header="View"><StackPanel>
+      <g:Option x:Name="CockpitStart" Content="Start races in the cockpit" Note="The camera saved in GRID stays as it is."/>
+      <g:Option x:Name="SteadyCockpit" Content="Steady camera" Note="GRID's head bob, lean and shake no longer move your eyes. Only your own head does."/>
+      <g:Option x:Name="LevelHorizon" Content="Keep the horizon level" Note="Recentring turns the view to where you look, and leaves out how your head is tilted."/>
+      <g:Option x:Name="HideDriver" Content="Hide the driver" Note="The driver's body and arms are not drawn, so the only hands you see are your own."/>
+      <g:Option x:Name="StereoOutside" Content="Outside cameras in 3D too" Note="Chase cameras and replays surround you as well. They move without you, which can be uncomfortable. Off: they are on the flat screen." Margin="0"/>
+    </StackPanel></g:Section>
+    <g:Section x:Name="SeatSection" Header="Seat"><StackPanel>
+      <TextBlock x:Name="SeatText" Style="{DynamicResource Text}"/>
+      <StackPanel x:Name="Seats" Margin="0,12,0,0"/>
+    </StackPanel></g:Section>
+    <g:Section x:Name="WheelSection" Header="Steering wheel"><StackPanel>
+      <g:Option x:Name="WheelFollows" Content="Turns as far as your own wheel" Note="Degree for degree, so what you see is what your hands do. Off: as GRID turns it."/>
+      <TextBlock Style="{DynamicResource Field}" Margin="28,6,0,6" Text="Your wheel's rotation, lock to lock"/>
+      <ComboBox x:Name="WheelRotation" Margin="28,0,0,0" Width="150" HorizontalAlignment="Left" AutomationProperties.Name="Your wheel's rotation, lock to lock"/>
+      <TextBlock x:Name="WheelText" Style="{DynamicResource Hint}" Margin="28,12,0,0"/>
+    </StackPanel></g:Section>
+    <g:Section x:Name="HudSection" Header="Race HUD"><StackPanel>
+      <g:Columns MinColumn="260" Gap="28">
+        <g:SliderField x:Name="HudDistance" Label="Distance" Minimum="30" Maximum="1000" Step="5" Suffix=" cm"/>
+        <g:SliderField x:Name="HudWidth" Label="Width" Minimum="10" Maximum="1000" Step="5" Suffix=" cm"/>
+        <g:SliderField x:Name="HudHeight" Label="Height from your eyes" Minimum="-100" Maximum="100" Step="1" Suffix=" cm" Signed="True"/>
+      </g:Columns>
+      <g:Option x:Name="HudFollow" Margin="0,16,0,10" Content="Follows your view" Note="It stays in front of your eyes wherever you look. Off: it has its place in the cockpit."/>
+      <Button x:Name="HudReset" Style="{DynamicResource Link}" Content="Back to its usual place" Click="HudResetClick"/>
+      <TextBlock Style="{DynamicResource Field}" Margin="0,18,0,10" Text="Show in it"/>
+      <g:Columns MinColumn="260" Gap="28">
+        <g:Option x:Name="HudDial" Content="Rev counter, speed and gear"/>
+        <g:Option x:Name="HudMap" Content="Track map"/>
+        <g:Option x:Name="HudPosition" Content="Race position"/>
+        <g:Option x:Name="HudLaps" Content="Laps and lap times"/>
+      </g:Columns>
+    </StackPanel></g:Section>
+    <g:Section x:Name="ScreenSection" Header="Menu screen"><StackPanel>
+      <TextBlock Style="{DynamicResource Hint}" Margin="0,0,0,16" Text="The flat screen ahead of you, for GRID's menus, the outside cameras and replays."/>
+      <g:Columns MinColumn="260" Gap="28">
+        <g:SliderField x:Name="ScreenDistance" Label="Distance" Minimum="50" Maximum="1000" Step="10" Suffix=" cm"/>
+        <g:SliderField x:Name="ScreenWidth" Label="Width" Minimum="50" Maximum="1000" Step="10" Suffix=" cm"/>
+        <g:SliderField x:Name="ScreenHeight" Label="Height from your eyes" Minimum="-200" Maximum="200" Step="5" Suffix=" cm" Signed="True"/>
+        <g:SliderField x:Name="ScreenCurve" Label="Curve" Minimum="0" Maximum="100" Step="10" Suffix="%"/>
+      </g:Columns>
+      <g:Option x:Name="ScreenFollow" Margin="0,16,0,10" Content="Comes along when you turn away" Note="After you look more than 30 degrees away it turns to where you look."/>
+      <Button x:Name="ScreenReset" Style="{DynamicResource Link}" Content="Back to its usual place" Click="ScreenResetClick"/>
+    </StackPanel></g:Section>
+    <g:Section x:Name="RateSection" Header="Frame rate display" Advanced="True"><StackPanel>
+      <g:Option x:Name="FpsDisplay" Content="Show it from the start"/>
+      <g:Option x:Name="FpsFixed" Content="Fixed in place" Note="Up and to the left of where you sit. Off: it stays in the corner of your view."/>
+    </StackPanel></g:Section>
+  </StackPanel>
+</g:SettingsPage>

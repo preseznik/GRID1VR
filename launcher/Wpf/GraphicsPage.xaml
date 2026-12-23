@@ -1,0 +1,32 @@
+<g:SettingsPage x:Class="GRID1VR.Wpf.GraphicsPage" x:ClassModifier="internal" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:g="clr-namespace:GRID1VR.Wpf">
+  <StackPanel>
+    <g:PageHead Title="Graphics" Topic="Graphics"/>
+    <g:Section x:Name="QualitySection" Header="Sharpness and quality in VR"><StackPanel>
+      <g:SliderField x:Name="EyePercent" Label="Resolution per eye" Minimum="50" Maximum="150" Step="5" Suffix="%"/>
+      <TextBlock x:Name="EyeText" Style="{DynamicResource Hint}" Margin="0,2,0,18"/>
+      <TextBlock Style="{DynamicResource Field}" Text="Graphics quality"/>
+      <g:Segments x:Name="Quality" AutomationProperties.Name="VR graphics quality"/>
+      <TextBlock x:Name="QualityText" Style="{DynamicResource Hint}" Margin="0,8,0,18"/>
+      <TextBlock Style="{DynamicResource Field}" Text="Antialiasing"/>
+      <g:Segments x:Name="Msaa" AutomationProperties.Name="VR antialiasing"/>
+      <TextBlock Style="{DynamicResource Hint}" Margin="0,8,0,20" Text="Smooths the edges of fences, wires and kerbs. At a headset's resolution 4× and 8× cost a lot of frame rate."/>
+      <WrapPanel><Button x:Name="Recommend" Content="Recommend for this PC" Margin="0,0,12,0" Click="RecommendClick"/><Button x:Name="UndoRecommend" Style="{DynamicResource Link}" VerticalAlignment="Center" Content="Undo" Click="UndoClick"/></WrapPanel>
+      <TextBlock x:Name="RecommendText" Style="{DynamicResource Text}" Margin="0,10,0,0" AutomationProperties.LiveSetting="Polite"/>
+    </StackPanel></g:Section>
+    <g:Section x:Name="PictureSection" Header="Picture"><StackPanel>
+      <g:Option x:Name="SharpVr" Content="No lens blur" Note="GRID blurs what is out of focus and what moves. In a headset that only looks soft. The game on the monitor keeps it."/>
+      <g:Option x:Name="NoBloom" Content="No glare" Note="Bright skies and lights no longer glow over what is next to them, which can look hazy in a headset."/>
+      <g:Option x:Name="Detail" Content="Detail all around" Note="Trees, buildings and crowds stay in place when you look to the side. GRID itself only keeps what is ahead of the car."/>
+    </StackPanel></g:Section>
+    <g:Section x:Name="ViewSection" Header="Field of view" Advanced="True"><StackPanel>
+      <g:SliderField x:Name="FovPercent" Label="Field of view" Minimum="70" Maximum="100" Step="5" Suffix="%"/>
+      <TextBlock Style="{DynamicResource Hint}" Margin="0,2,0,18" Text="100% fills the headset. Less leaves its edges black and has fewer pixels to draw, which is faster."/>
+      <g:SliderField x:Name="NearCm" Label="Nearest you can see" Minimum="2" Maximum="10" Step="1" Suffix=" cm"/>
+      <TextBlock Style="{DynamicResource Hint}" Margin="0,2,0,0" Text="How close to your eyes the car's interior is still drawn. Lower lets you lean in to a pillar or the door without cutting into it."/>
+    </StackPanel></g:Section>
+    <g:Section x:Name="MirrorSection" Header="GRID's window on the monitor" Advanced="True"><StackPanel>
+      <g:Segments x:Name="Mirror" AutomationProperties.Name="Shown on the monitor in VR"/>
+      <TextBlock Style="{DynamicResource Hint}" Margin="0,8,0,0" Text="What the window shows while the race is in 3D, for a recording or someone watching."/>
+    </StackPanel></g:Section>
+  </StackPanel>
+</g:SettingsPage>

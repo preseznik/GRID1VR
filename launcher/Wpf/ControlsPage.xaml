@@ -1,0 +1,23 @@
+<g:SettingsPage x:Class="GRID1VR.Wpf.ControlsPage" x:ClassModifier="internal" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:g="clr-namespace:GRID1VR.Wpf">
+  <StackPanel>
+    <g:PageHead Title="Controls" Topic="Controls"/>
+    <g:Section x:Name="ShortcutSection" Header="Keys and buttons in VR"><StackPanel>
+      <TextBlock Style="{DynamicResource Hint}" Margin="0,0,0,18" Text="Click one, then press the key you want, with Ctrl, Alt or Shift if you like. Esc leaves it as it was. For a button, press it on the wheel or controller."/>
+      <StackPanel x:Name="Rows"/>
+      <TextBlock x:Name="Doubles" Style="{DynamicResource Text}" Foreground="{DynamicResource Accent}" Margin="0,2,0,8" AutomationProperties.LiveSetting="Polite"/>
+      <TextBlock Style="{DynamicResource Hint}" Text="Always there: Ctrl with the numpad moves the seat. In the settings panel the arrow keys choose and change, Enter saves and Esc leaves."/>
+    </StackPanel></g:Section>
+    <g:Section x:Name="FeelSection" Header="Force feedback and rumble"><StackPanel>
+      <TextBlock Style="{DynamicResource Hint}" Margin="0,0,0,16" Text="100% is as GRID has it, 0% is off. They count on the monitor too."/>
+      <g:Columns MinColumn="260" Gap="28">
+        <g:SliderField x:Name="FfbWeight" Label="Wheel weight" Minimum="0" Maximum="200" Step="10" Suffix="%"/>
+        <g:SliderField x:Name="FfbEffects" Label="Wheel vibration" Minimum="0" Maximum="200" Step="10" Suffix="%"/>
+        <g:SliderField x:Name="Rumble" Label="Controller rumble" Minimum="0" Maximum="400" Step="25" Suffix="%"/>
+      </g:Columns>
+      <Button x:Name="FeelReset" Style="{DynamicResource Link}" Margin="0,14,0,0" Content="Back to GRID's own" Click="FeelResetClick"/>
+    </StackPanel></g:Section>
+    <g:Section x:Name="DrivingSection" Header="Driving"><StackPanel>
+      <TextBlock Style="{DynamicResource Text}" Text="Steering, pedals and gears are set up in GRID itself, under Options. GRID 1 VR changes none of it."/>
+    </StackPanel></g:Section>
+  </StackPanel>
+</g:SettingsPage>

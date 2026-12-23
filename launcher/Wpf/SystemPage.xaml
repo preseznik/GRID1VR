@@ -1,0 +1,40 @@
+<g:SettingsPage x:Class="GRID1VR.Wpf.SystemPage" x:ClassModifier="internal" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:g="clr-namespace:GRID1VR.Wpf">
+  <StackPanel>
+    <g:PageHead Title="System" Topic="System"/>
+    <g:Section x:Name="RuntimeSection" Header="Headset software"><StackPanel>
+      <DockPanel>
+        <Button x:Name="ChooseManifest" DockPanel.Dock="Right" Content="Choose file…" Margin="10,0,0,0" Click="ManifestClick"/>
+        <ComboBox x:Name="Runtime" AutomationProperties.Name="Headset software (OpenXR runtime)" SelectionChanged="RuntimeChanged"/>
+      </DockPanel>
+      <TextBlock x:Name="RuntimeText" Style="{DynamicResource Hint}" Margin="0,8,0,0"/>
+      <TextBlock x:Name="LayersTitle" Style="{DynamicResource Field}" Margin="0,20,0,10" Text="OpenXR add-ons in GRID"/>
+      <StackPanel x:Name="Layers"/>
+      <TextBlock x:Name="NoLayers" Style="{DynamicResource Hint}" Text="None on this PC. Tools such as ReShade or OBS Mirror would show here, with a switch for GRID."/>
+    </StackPanel></g:Section>
+    <g:Section x:Name="ProfileSection" Header="Settings profiles"><StackPanel>
+      <TextBlock Style="{DynamicResource Hint}" Margin="0,0,0,14" Text="Keep a set of settings for each headset or driver. The GRID folder and the headset software are not part of one."/>
+      <DockPanel Margin="0,0,0,10"><Button x:Name="SaveProfile" DockPanel.Dock="Right" Content="Save" Margin="10,0,0,0" MinWidth="96" Click="SaveProfileClick"/><g:Input x:Name="ProfileName" Hint="Name for the settings as they are now" MaxLength="40" AutomationProperties.Name="Profile name" TextChanged="NameTyped"/></DockPanel>
+      <DockPanel x:Name="OwnProfiles" Margin="0,0,0,10"><Button x:Name="LoadProfile" DockPanel.Dock="Right" Content="Use" Margin="10,0,0,0" MinWidth="96" Click="LoadProfileClick"/><ComboBox x:Name="Profiles" AutomationProperties.Name="Saved profiles"/></DockPanel>
+      <WrapPanel><Button x:Name="ImportProfile" Style="{DynamicResource Link}" Content="Import…" Margin="0,0,20,0" Click="ImportClick"/><Button x:Name="ExportProfile" Style="{DynamicResource Link}" Content="Export…" Margin="0,0,20,0" Click="ExportClick"/><Button x:Name="DeleteProfile" Style="{DynamicResource Link}" Content="Delete" Click="DeleteClick"/></WrapPanel>
+    </StackPanel></g:Section>
+    <g:Section x:Name="UpdateSection" Header="Updates"><StackPanel>
+      <TextBlock x:Name="UpdateText" Style="{DynamicResource Text}" AutomationProperties.LiveSetting="Polite"/>
+      <ProgressBar x:Name="UpdateProgress" Margin="0,12,0,0" AutomationProperties.Name="Download"/>
+      <WrapPanel Margin="0,12,0,16"><Button x:Name="CheckUpdates" Content="Check now" Margin="0,0,10,0" Click="CheckClick"/><Button x:Name="InstallUpdate" Content="Download and install" Margin="0,0,10,0" Click="InstallClick"/><Button x:Name="CancelUpdate" Content="Cancel" Margin="0,0,10,0" Click="CancelUpdateClick"/><Button x:Name="ReleasePage" Style="{DynamicResource Link}" VerticalAlignment="Center" Content="Release page" Click="ReleaseClick"/></WrapPanel>
+      <g:Option x:Name="CheckAtStart" Content="Look for a new version when the launcher opens"/>
+      <g:Option x:Name="Experimental" Content="Experimental versions too" Note="The newest work, less tested."/>
+    </StackPanel></g:Section>
+    <g:Section x:Name="ThemeSection" Header="Appearance"><StackPanel>
+      <g:Segments x:Name="ThemeChoice" AutomationProperties.Name="Theme"/>
+      <TextBlock Style="{DynamicResource Hint}" Margin="0,8,0,0" Text="A contrast theme chosen in Windows comes first."/>
+    </StackPanel></g:Section>
+    <g:Section x:Name="FilesSection" Header="Files and repair"><StackPanel>
+      <g:Columns MinColumn="270" Gap="24" RowGap="18">
+        <StackPanel><Button x:Name="RestoreFiles" HorizontalAlignment="Left" Content="Restore original files" Click="RestoreClick"/><TextBlock x:Name="RestoreText" Style="{DynamicResource Hint}" Margin="0,8,0,0"/></StackPanel>
+        <StackPanel><Button x:Name="OpenLogs" HorizontalAlignment="Left" Content="Open logs" Click="LogsClick"/><TextBlock Style="{DynamicResource Hint}" Margin="0,8,0,0" Text="The folder of the newest session. Attach launcher.log and proxy.log to a bug report."/></StackPanel>
+        <StackPanel><Button x:Name="CleanUp" HorizontalAlignment="Left" Content="Clean up…" Click="CleanUpClick"/><TextBlock Style="{DynamicResource Hint}" Margin="0,8,0,0" Text="Lists old logs, downloaded installers and leftovers. You choose what goes to the Recycle Bin."/></StackPanel>
+        <StackPanel><Button x:Name="Defaults" HorizontalAlignment="Left" Content="Restore defaults…" Click="DefaultsClick"/><TextBlock Style="{DynamicResource Hint}" Margin="0,8,0,0" Text="Every setting as it was at first. The GRID folder, the headset software and your seats stay."/></StackPanel>
+      </g:Columns>
+    </StackPanel></g:Section>
+  </StackPanel>
+</g:SettingsPage>
