@@ -1,8 +1,16 @@
 #include "vr_screen.h"
+#include "head_sound.h"
 #include "settings_panel.h"
+#include "player_files.h"
+#include "panel_picture.h"
+#include "race_pause.h"
+#include "race_task.h"
 #include "stereo.h"
 #include "perf_display.h"
+#include "diagnostics.h"
+#include "memory_watch.h"
 #include "device_buttons.h"
+#include "d3d9_queue.h"
 #include <d3d12.h>
 #include <d3d12sdklayers.h>
 #include <d3d11_4.h>
@@ -16,6 +24,7 @@
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <iterator>
@@ -78,7 +87,7 @@ struct State {
     XrPosef screenAnchor{{0, 0, 0, 1}, {0, 0, 0}};
     bool screenPlaced{};
     bool headTracked{};
-    IDirect3DSurface9* mirror{};       // this frame's finished image for the monitor (window_present.cpp)
+    Shown shown{};                     // this frame's finished pictures, for the monitor (window_present.cpp)
     unsigned stereoRun{}, flatRun{};    // frames in a row drawn per eye / on the menu screen
     bool cylinder{};    // XR_KHR_composition_layer_cylinder: the curved menu screen
     bool curvedTold{};
@@ -109,16 +118,22 @@ struct State {
     bool wasStereo{};                  // the last frame ended was drawn per eye
     XrTime displayTime{};
     XrView views[2]{{XR_TYPE_VIEW}, {XR_TYPE_VIEW}};
+    XrView drawn[2]{{XR_TYPE_VIEW}, {XR_TYPE_VIEW}}; // the views the eyes' images were drawn for
+    bool drawnHud{}, repeated{};       // the HUD was among them; this frame shows them once more
+    bool repeatScreen{};               // this frame shows the screen's last picture once more
     XrPosef head{{0, 0, 0, 1}, {0, 0, 0}};
     XrPosef reference{{0, 0, 0, 1}, {0, 0, 0}}; // recentred head pose (yaw only) in LOCAL
     unsigned frames{}, lastStereo{}, copied{}, stereoFrames{};
-    bool recenterHeld{}, recenterRequested{};
+    bool recenterHeld{}, recenterRequested{true}; // asked for: done with the next 3D frame
+    bool spaceChanges{};        // the runtime moves LOCAL, from this time on
+    XrTime spaceChangeTime{};
     // Seat: the eyepoint's offset from the game camera, in the recentred head frame (OpenXR axes:
     // +X right, +Y up, +Z back; metres). Kept per car in %LOCALAPPDATA%\GRID1VR\seats.txt (car "*":
     // the universal seat, for cars without their own).
     // With the HUD and menu screen, all changed live by the settings panel (settings_panel.cpp).
     panel::Values live{};
     bool seatLoaded{}, seatDirty{};
+    float seatSaved[3]{}; // cm, as in seats.txt
     char seatCar[16]{}; // the car the seat belongs to ("" before the first race: the universal seat)
     // The settings panel's and the frame rate display's quads, painted on the CPU.
     CpuQuad panel{panel::kWidth, panel::kHeight, "settings panel"};
@@ -138,6 +153,11 @@ struct State {
 // these objects from a static destructor would crash. The OS reclaims everything.
 State& s = *new State;
 
+// How much wider than high a picture GRID draws for its display is meant to look (the image may be eye-shaped).
+float Shape(const Plane& plane) {
+    return s.displayAspect > 0 ? s.displayAspect : float(plane.width) / float((std::max)(1u, plane.height));
+}
+
 bool Check(XrResult result, const char* what) {
     if(XR_SUCCEEDED(result)) return true;
     char name[XR_MAX_RESULT_STRING_SIZE]{};
@@ -150,6 +170,17 @@ bool CheckHr(HRESULT hr, const char* what) {
     if(SUCCEEDED(hr)) return true;
     Log("VR: %s failed: %08lx", what, hr);
     return false;
+}
+
+// Waits for the acquired image, which has to happen before it is let go: a timeout is no error for OpenXR, and
+// it is to be waited for again.
+bool ImageReady(XrSwapchain swapchain, const char* what) {
+    XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+    wait.timeout = 100'000'000;
+    XrResult result = XR_TIMEOUT_EXPIRED;
+    for(int tries = 0; tries < 20 && result == XR_TIMEOUT_EXPIRED; ++tries) result = xrWaitSwapchainImage(swapchain, &wait);
+    if(result == XR_TIMEOUT_EXPIRED) Log("XR %s: none in two seconds", what);
+    return result != XR_TIMEOUT_EXPIRED && Check(result, what);
 }
 
 void Fail(const char* why) {
@@ -261,21 +292,22 @@ bool PrepareViews() {
         return false;
     // GRID1VR_EYE_PERCENT (the launcher's VR resolution): a share of the runtime's size, per side.
     // GRID1VR_FOV_PERCENT crops the view's tangents, so the images shrink by the same share (same
-    // pixels per degree in the middle).
-    const unsigned percent = GetConfig().eyePercent * GetConfig().fovPercent / 100;
-    const auto scaled = [percent](uint32_t recommended, uint32_t maximum) {
+    // pixels per degree in the middle); with GRID1VR_FOV_FULL_WIDTH in height only.
+    const Config& config = GetConfig();
+    const unsigned tall = config.eyePercent * config.fovPercent / 100, wide = config.fovFullWidth ? config.eyePercent : tall;
+    const auto scaled = [](unsigned percent, uint32_t recommended, uint32_t maximum) {
         const uint32_t cap = (std::min)(maximum ? maximum : kMaxDimension, kMaxDimension);
         if(percent == 100) return (std::min)(recommended, cap);
         const uint32_t size = uint32_t(std::lround(double(recommended) * percent / 100.0)) & ~1u;
         return (std::clamp)(size, (std::min)(256u, recommended), (std::max)(cap, (std::min)(256u, recommended)));
     };
-    s.eyeWidth = scaled(configs[0].recommendedImageRectWidth, configs[0].maxImageRectWidth);
-    s.eyeHeight = scaled(configs[0].recommendedImageRectHeight, configs[0].maxImageRectHeight);
+    s.eyeWidth = scaled(wide, configs[0].recommendedImageRectWidth, configs[0].maxImageRectWidth);
+    s.eyeHeight = scaled(tall, configs[0].recommendedImageRectHeight, configs[0].maxImageRectHeight);
     Log("XR recommended eye size %ux%u (max %ux%u)", configs[0].recommendedImageRectWidth, configs[0].recommendedImageRectHeight,
         configs[0].maxImageRectWidth, configs[0].maxImageRectHeight);
     if(s.eyeWidth != configs[0].recommendedImageRectWidth || s.eyeHeight != configs[0].recommendedImageRectHeight)
-        Log("XR eye size %ux%u (VR resolution %u%%, field of view %u%%)", s.eyeWidth, s.eyeHeight, GetConfig().eyePercent,
-            GetConfig().fovPercent);
+        Log("XR eye size %ux%u (VR resolution %u%%, field of view %u%%%s)", s.eyeWidth, s.eyeHeight, config.eyePercent, config.fovPercent,
+            wide != tall ? " up and down" : "");
     return s.eyeWidth && s.eyeHeight;
 }
 
@@ -326,8 +358,8 @@ bool PrepareDevices() {
         if(SUCCEEDED(s.d3d12.As(&queue1)))
             queue1->RegisterMessageCallback([](D3D12_MESSAGE_CATEGORY, D3D12_MESSAGE_SEVERITY severity, D3D12_MESSAGE_ID id,
                                                LPCSTR text, void*) {
-                static LONG count = 0;
-                if(severity > D3D12_MESSAGE_SEVERITY_WARNING || InterlockedIncrement(&count) > 400) return;
+                static LONG count = 0, each[1024]{}; // the first few of every kind
+                if(severity > D3D12_MESSAGE_SEVERITY_WARNING || InterlockedIncrement(&each[unsigned(id) % 1024]) > 6 || InterlockedIncrement(&count) > 400) return;
                 Log("D3D12 %s #%d: %s", severity == D3D12_MESSAGE_SEVERITY_CORRUPTION ? "CORRUPTION" :
                     severity == D3D12_MESSAGE_SEVERITY_ERROR ? "ERROR" : "WARNING", int(id), text);
             }, D3D12_MESSAGE_CALLBACK_FLAG_NONE, nullptr, &cookie);
@@ -346,7 +378,10 @@ bool PrepareDevices() {
     const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
     ComPtr<ID3D11Device> device11;
     ComPtr<ID3D11DeviceContext> context11;
-    if(!CheckHr(D3D11CreateDevice(s.adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+    // It only copies finished pictures, so the driver need not start threads for it: each takes 1 MB of
+    // the game's 2 GB of address space.
+    if(!CheckHr(D3D11CreateDevice(s.adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr,
+                                  D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS,
                                   levels, 2, D3D11_SDK_VERSION, &device11, nullptr, &context11), "D3D11CreateDevice") ||
        !CheckHr(device11.As(&s.d3d11), "ID3D11Device5") || !CheckHr(context11.As(&s.context), "ID3D11DeviceContext4"))
         return false;
@@ -379,15 +414,18 @@ float3 decode(float3 c) { return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.
 float4 psSrgb(float4 position : SV_Position) : SV_Target {
     return float4(decode(source.Load(int3(position.xy, 0)).rgb), 1);
 }
-// The HUD image (cleared to transparent black): the race HUD writes its alpha, but the game's race
-// menus (pause, results) draw with alpha 0, so a pixel with colour and no alpha counts as opaque.
-float4 hud(float4 c) { return float4(c.rgb, c.a > 0 ? c.a : (max(c.r, max(c.g, c.b)) > 0.004 ? 1 : 0)); }
+// The HUD image: its colours are multiplied by how much they cover; light that is only added covers nothing
+// (hud_blend.h). GRID lays its HUD over the picture in the screen's values, a headset's software in linear
+// light, where dark parts come out thinner and bright edges thicker. This cover looks the same as GRID's
+// over black and over white.
+float cover(float4 c) { return 1 - dot(decode(min(c.rgb + 1 - c.a, 1)) - decode(c.rgb), 1.0 / 3); }
 float4 psAlpha(float4 position : SV_Position) : SV_Target {
-    return hud(source.Load(int3(position.xy, 0)));
+    const float4 c = source.Load(int3(position.xy, 0));
+    return float4(c.rgb, cover(c));
 }
 float4 psAlphaSrgb(float4 position : SV_Position) : SV_Target {
-    float4 c = hud(source.Load(int3(position.xy, 0)));
-    return float4(decode(c.rgb), c.a);
+    const float4 c = source.Load(int3(position.xy, 0));
+    return float4(decode(c.rgb), cover(c));
 }
 )";
 
@@ -440,6 +478,7 @@ bool PrepareSession() {
 
 // ---- planes ----
 void ReleasePlane(Plane& plane) {
+    FlushQueue(plane.texture.Get());
     plane.depth.Reset();
     plane.surface.Reset();
     plane.texture.Reset();
@@ -519,6 +558,7 @@ bool CreatePlane(IDirect3DDevice9* device, Plane& plane, UINT width, UINT height
     }
     plane.width = width;
     plane.height = height;
+    memory_watch::Step(plane.name);
     Log("VR %s plane %ux%u%s, %u swapchain images (texture format %d, %s)", plane.name, width, height,
         plane.depth ? " with depth" : "", count, imageDesc.Format,
         typeless ? "UNORM view" : plane.decodeSrgb ? "sRGB view, decoded in shader" : "direct view");
@@ -599,9 +639,7 @@ bool CopyPlanes(Plane* const* planes, unsigned count) {
         uint32_t index = 0;
         XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
         if(!Check(xrAcquireSwapchainImage(planes[i]->swapchain, &acquire, &index), "acquire image")) { all = false; continue; }
-        XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
-        wait.timeout = 100'000'000;
-        const bool ready = Check(xrWaitSwapchainImage(planes[i]->swapchain, &wait), "wait image");
+        const bool ready = ImageReady(planes[i]->swapchain, "wait image");
         if(ready) {
             if(!waited) s.context->Wait(s.fence11.Get(), value);
             waited = true;
@@ -636,8 +674,8 @@ bool StageBackBuffer(IDirect3DDevice9* device, Plane& plane) {
            SUCCEEDED(device->StretchRect(back.Get(), nullptr, plane.surface.Get(), nullptr, D3DTEXF_LINEAR));
 }
 
-bool CopyScreen(IDirect3DDevice9* device) {
-    if(!StageBackBuffer(device, s.screen)) return false;
+bool CopyScreen(IDirect3DDevice9* device, bool again) {
+    if(!(again && s.screen.texture) && !StageBackBuffer(device, s.screen)) return false;
     Plane* planes[] = {&s.screen};
     return CopyPlanes(planes, 1);
 }
@@ -656,6 +694,12 @@ bool EnsureEyes(IDirect3DDevice9* device) {
 
 bool stopRequested = false; // the launcher's Stop VR (PollRequests)
 
+// The runtime is closing, or took VR away: it does not come back in this session.
+void Ended() {
+    if(!stopRequested && !s.exiting) Log("VR ended: the headset's software closed it; GRID goes on on the monitor"); // the launcher reads it
+    s.exiting = true;
+}
+
 void PollEvents() {
     XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};
     for(unsigned i = 0; i < 64 && xrPollEvent(s.instance, &event) == XR_SUCCESS; ++i) {
@@ -672,10 +716,16 @@ void PollEvents() {
                 s.frameBegun = false;
                 if(stopRequested) s.exiting = true; // Stop VR: not again when the runtime offers READY
             } else if(changed.state == XR_SESSION_STATE_EXITING || changed.state == XR_SESSION_STATE_LOSS_PENDING) {
-                s.exiting = true;
+                Ended();
             }
         } else if(event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) {
-            s.exiting = true;
+            Ended();
+        } else if(event.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) {
+            const auto& change = *reinterpret_cast<const XrEventDataReferenceSpaceChangePending*>(&event);
+            if(change.referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL) {
+                s.spaceChanges = true;
+                s.spaceChangeTime = change.changeTime;
+            }
         }
         event = {XR_TYPE_EVENT_DATA_BUFFER};
     }
@@ -732,7 +782,6 @@ void FollowScreen() {
 // The head pose (yaw only, full position) becomes the cockpit eyepoint; with levelHorizon off, its
 // pitch and roll too.
 void Recenter() {
-    if(!s.headValid) return;
     const float yaw = Yaw(s.head.orientation);
     s.reference.orientation = {0, std::sin(yaw / 2), 0, std::cos(yaw / 2)};
     if(!GetConfig().levelHorizon) s.reference.orientation = s.head.orientation;
@@ -742,103 +791,54 @@ void Recenter() {
 }
 
 // ---- seat ----
-// seats.txt: one line per car, "<car> <right> <up> <back>" in centimetres; car "*" is the universal
-// seat. The launcher lists and resets them. An older seat.txt (one seat) is read as the universal one.
-struct SeatEntry {
-    char car[16];
-    float cm[3];
-};
-
-bool DataPath(const wchar_t* name, wchar_t (&path)[MAX_PATH]) {
-    PWSTR local{};
-    if(FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) return false;
-    const bool ok = swprintf_s(path, L"%s\\GRID1VR\\%s", local, name) > 0;
-    CoTaskMemFree(local);
-    return ok;
-}
-
-std::vector<SeatEntry> ReadSeats() {
-    std::vector<SeatEntry> seats;
-    wchar_t path[MAX_PATH]{};
-    FILE* file{};
-    if(DataPath(L"seats.txt", path) && !_wfopen_s(&file, path, L"r") && file) {
-        char line[160];
-        while(fgets(line, sizeof line, file)) {
-            SeatEntry entry{};
-            if(line[0] == '#' || sscanf_s(line, "%15s %f %f %f", entry.car, unsigned(sizeof entry.car), &entry.cm[0], &entry.cm[1], &entry.cm[2]) != 4)
-                continue;
-            for(float& v : entry.cm) v = std::clamp(v, -100.0f, 100.0f);
-            seats.push_back(entry);
-        }
-        fclose(file);
-    } else if(DataPath(L"seat.txt", path) && !_wfopen_s(&file, path, L"r") && file) {
-        SeatEntry entry{"*", {}};
-        if(fscanf_s(file, "%f %f %f", &entry.cm[0], &entry.cm[1], &entry.cm[2]) == 3) {
-            for(float& v : entry.cm) v = std::clamp(v, -100.0f, 100.0f);
-            seats.push_back(entry);
-        }
-        fclose(file);
-    }
-    return seats;
+// The seats the player saved (player_files.h). False: they cannot be read now.
+bool ReadSeats(std::vector<player_files::Seat>& seats) {
+    wchar_t path[MAX_PATH]{}, older[MAX_PATH]{};
+    return DataFile(L"seats.txt", path) && DataFile(L"seat.txt", older) && player_files::ReadSeats(path, older, seats);
 }
 
 // The seat for s.seatCar: its own, else the universal one, else none (the game camera).
 void LoadSeat() {
     s.seatLoaded = true;
     s.seatDirty = false;
-    const std::vector<SeatEntry> seats = ReadSeats();
-    const SeatEntry* found = nullptr;
-    const char* source = "no saved seat";
-    for(const SeatEntry& entry : seats)
-        if(s.seatCar[0] && _stricmp(entry.car, s.seatCar) == 0) found = &entry, source = "this car's seat";
-    if(!found)
-        for(const SeatEntry& entry : seats)
-            if(strcmp(entry.car, "*") == 0) found = &entry, source = "the seat for all cars";
-    const float cm[3] = {found ? found->cm[0] : 0, found ? found->cm[1] : 0, found ? found->cm[2] : 0};
-    s.live.seatX = cm[0] / 100;
-    s.live.seatY = cm[1] / 100;
-    s.live.seatZ = cm[2] / 100;
-    panel::SetSeatCar(s.seatCar);
-    Log("VR seat for %s: %.1f cm right, %.1f cm up, %.1f cm back (%s)", s.seatCar[0] ? s.seatCar : "all cars", cm[0], cm[1], cm[2], source);
+    std::vector<player_files::Seat> seats;
+    const bool read = ReadSeats(seats);
+    const player_files::Seat* found = player_files::SeatOf(seats, s.seatCar);
+    if(found) memcpy(s.seatSaved, found->cm, sizeof s.seatSaved);
+    else memset(s.seatSaved, 0, sizeof s.seatSaved);
+    s.live.seatX = s.seatSaved[0] / 100;
+    s.live.seatY = s.seatSaved[1] / 100;
+    s.live.seatZ = s.seatSaved[2] / 100;
+    panel::SetSeat(s.seatCar, s.live);
+    Log("VR seat for %s: %.1f cm right, %.1f cm up, %.1f cm back (%s)", s.seatCar[0] ? s.seatCar : "all cars", s.seatSaved[0], s.seatSaved[1], s.seatSaved[2],
+        !read ? "seats.txt cannot be read" : !found ? "no saved seat" : found->car[0] == '*' ? "the seat for all cars" : "this car's seat");
 }
 
-// Saves the live seat for s.seatCar (the universal seat before the first race).
+// Saves the live seat for s.seatCar (the universal seat before the first race), if it is another than the
+// saved one: the panel also saves when only the HUD or the screen was moved.
 void SaveSeat() {
-    s.seatDirty = false;
-    std::vector<SeatEntry> seats = ReadSeats();
-    const char* car = s.seatCar[0] ? s.seatCar : "*";
-    SeatEntry* entry = nullptr;
-    for(SeatEntry& e : seats)
-        if(_stricmp(e.car, car) == 0) entry = &e;
-    if(!entry) {
-        seats.push_back(SeatEntry{});
-        entry = &seats.back();
-        strcpy_s(entry->car, car);
+    const float cm[3] = {s.live.seatX * 100, s.live.seatY * 100, s.live.seatZ * 100};
+    s.seatDirty = player_files::Differ(cm, s.seatSaved);
+    if(!s.seatDirty) return;
+    std::vector<player_files::Seat> seats;
+    wchar_t path[MAX_PATH]{};
+    bool saved = ReadSeats(seats) && DataFile(L"seats.txt", path);
+    if(saved) {
+        player_files::SetSeat(seats, s.seatCar[0] ? s.seatCar : "*", cm);
+        saved = player_files::WriteSeats(path, seats);
     }
-    entry->cm[0] = s.live.seatX * 100;
-    entry->cm[1] = s.live.seatY * 100;
-    entry->cm[2] = s.live.seatZ * 100;
-    wchar_t path[MAX_PATH]{}, temporary[MAX_PATH]{};
-    if(!DataPath(L"seats.txt", path)) return;
-    wchar_t folder[MAX_PATH]{};
-    wcscpy_s(folder, path);
-    if(wchar_t* slash = wcsrchr(folder, L'\\')) *slash = 0;
-    CreateDirectoryW(folder, nullptr);
-    swprintf_s(temporary, L"%s.tmp", path);
-    FILE* file{};
-    if(_wfopen_s(&file, temporary, L"w") || !file) return;
-    fprintf(file, "# GRID 1 VR seat positions: car, then cm right, up, back of the game's camera. Car * is for all cars.\n");
-    for(const SeatEntry& e : seats) fprintf(file, "%s %.1f %.1f %.1f\n", e.car, e.cm[0], e.cm[1], e.cm[2]);
-    fclose(file);
-    MoveFileExW(temporary, path, MOVEFILE_REPLACE_EXISTING);
-    Log("VR seat saved for %s: %.1f cm right, %.1f cm up, %.1f cm back", s.seatCar[0] ? s.seatCar : "all cars", entry->cm[0], entry->cm[1],
-        entry->cm[2]);
+    // Not saved: again after the next change, in another car and at the end of the session.
+    static bool told{};
+    if(saved || !told) Log("VR seat %s for %s: %.1f cm right, %.1f cm up, %.1f cm back", saved ? "saved" : "NOT saved yet (seats.txt cannot be read or written)", s.seatCar[0] ? s.seatCar : "all cars", cm[0], cm[1], cm[2]);
+    told = !saved;
+    s.seatDirty = !saved;
+    if(saved) memcpy(s.seatSaved, cm, sizeof cm);
 }
 
 // A race with another car: its own seat (or the universal one); unsaved changes go to the car they were made in.
 void PollSeatCar() {
     char car[16];
-    stereo::PlayerCar(car);
+    race_task::CarId(car);
     if(!car[0] || _stricmp(car, s.seatCar) == 0) return;
     if(s.seatDirty) SaveSeat();
     strcpy_s(s.seatCar, car);
@@ -880,30 +880,38 @@ void PollSeatKeys() {
         s.seatIdleFrames = 0;
     } else {
         s.seatHeldFrames = 0;
-        if(s.seatDirty && ++s.seatIdleFrames > 90) SaveSeat();
+        if(s.seatDirty && ++s.seatIdleFrames == 90) SaveSeat();
     }
 }
 
 // ---- settings panel (settings_panel.cpp: keys, values, picture) ----
+// Level, facing the head, a little below eye height and within arm's reach.
+void PlacePanel() {
+    const XrPosef from = s.headValid ? s.head : s.screenAnchor;
+    const float yaw = Yaw(from.orientation);
+    s.panelPose.orientation = {0, std::sin(yaw / 2), 0, std::cos(yaw / 2)};
+    s.panelPose.position = {from.position.x - std::sin(yaw) * 0.8f, from.position.y - 0.06f, from.position.z - std::cos(yaw) * 0.8f};
+}
+
 void PollPanel() {
     if(!s.seatLoaded) LoadSeat();
-    switch(panel::Poll(s.live)) {
-    case panel::Event::Opened: {
-        // Level, facing the head, a little below eye height and within arm's reach.
-        const XrPosef from = s.headValid ? s.head : s.screenAnchor;
-        const float yaw = Yaw(from.orientation);
-        s.panelPose.orientation = {0, std::sin(yaw / 2), 0, std::cos(yaw / 2)};
-        s.panelPose.position = {from.position.x - std::sin(yaw) * 0.8f, from.position.y - 0.06f, from.position.z - std::cos(yaw) * 0.8f};
+    switch(panel::Poll(s.live, s.lastStereo && s.lastStereo + 2 >= s.frames)) {
+    case panel::Event::Opened:
+        PlacePanel();
+        race_pause::Panel(true);
         break;
-    }
-    case panel::Event::Saved: SaveSeat(); break;
+    case panel::Event::Saved:
+        SaveSeat();
+        race_pause::Panel(false);
+        break;
+    case panel::Event::Cancelled: race_pause::Panel(false); break;
     default: break;
     }
 }
 
 bool PrepareQuad(CpuQuad& q) {
-    if(q.swapchain) return true;
     if(q.failed) return false;
+    if(q.swapchain) return true;
     q.failed = true; // until it all succeeds
     XrSwapchainCreateInfo info{XR_TYPE_SWAPCHAIN_CREATE_INFO};
     info.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
@@ -948,9 +956,7 @@ template <class Paint> bool QuadLayer(CpuQuad& q, unsigned version, Paint paint,
     uint32_t index = 0;
     XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
     if(!Check(xrAcquireSwapchainImage(q.swapchain, &acquire, &index), "acquire quad image")) return false;
-    XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
-    wait.timeout = 100'000'000;
-    const bool ready = Check(xrWaitSwapchainImage(q.swapchain, &wait), "wait quad image");
+    const bool ready = ImageReady(q.swapchain, "wait quad image");
     if(ready) s.context->CopyResource(q.images[index].texture, q.source.Get());
     XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
     Check(xrReleaseSwapchainImage(q.swapchain, &release), "release quad image");
@@ -1057,9 +1063,10 @@ bool PerfLayer(XrCompositionLayerQuad& quad) {
     }
     const perf::Stats stats = s.stats;
     if(!QuadLayer(s.perf, stats.version, [&](BYTE* pixels) { return perf::Paint(pixels, stats); }, quad)) return false;
-    // Up and to the left, 70 cm ahead: of the recentred eyepoint (fixed in place: the cockpit in a
-    // race), or of the eyes (following the view).
-    constexpr XrVector3f kAt{-0.16f, 0.13f, -0.7f};
+    // Up and to the left, just above the race HUD's lap times where that usually is and beside the settings
+    // panel, 70 cm ahead: of the recentred eyepoint (fixed in place: the cockpit in a race), or of the eyes
+    // (following the view).
+    constexpr XrVector3f kAt{-0.29f, 0.18f, -0.7f};
     if(s.live.fpsFixed > 0.5f) {
         quad.space = s.space;
         quad.pose.orientation = s.reference.orientation;
@@ -1090,7 +1097,7 @@ bool ShortcutHeld(unsigned key, unsigned mods) {
 }
 
 // The recentre shortcut (GRID1VR_RECENTER_KEY with exactly the GRID1VR_RECENTER_MODS modifiers, or
-// the pad / wheel button): recentre the cockpit (next stereo frame) or the flat screen (now).
+// the pad / wheel button): recentre the cockpit (next stereo frame) or the flat screen (now), and an open panel.
 void PollRecenterKey() {
     const Config& config = GetConfig();
     const bool key = ShortcutHeld(config.recenterKey, config.recenterMods);
@@ -1099,6 +1106,7 @@ void PollRecenterKey() {
         Log("VR: recentre %s", key ? "key" : "button");
         s.recenterRequested = true;
         if(s.lastStereo + 1 != s.frames) PlaceScreen(); // not in the cockpit
+        if(panel::IsOpen()) PlacePanel();
     }
     s.recenterHeld = held;
 }
@@ -1119,14 +1127,20 @@ void EndFrame(IDirect3DDevice9* device) {
     XrCompositionLayerQuad perfQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
     const XrCompositionLayerBaseHeader* layers[4]{};
     uint32_t layerCount = 0;
-    const bool hud = stereo && s.hudFrame && s.hud.texture;
-    s.hudFrame = false;
+    if(stereo && !s.repeated) {
+        s.drawn[0] = s.views[0];
+        s.drawn[1] = s.views[1];
+        s.drawnHud = s.hudFrame;
+    }
+    const bool hud = stereo && s.drawnHud && s.hud.texture;
+    const bool again = s.repeatScreen;
+    s.hudFrame = s.repeated = s.repeatScreen = false;
     if(s.shouldRender && stereo) {
         Plane* planes[] = {&s.eyes[0], &s.eyes[1], &s.hud};
         if(CopyPlanes(planes, hud ? 3 : 2)) {
             for(int i = 0; i < 2; ++i) {
-                projected[i].pose = s.views[i].pose;
-                projected[i].fov = s.views[i].fov;
+                projected[i].pose = s.drawn[i].pose;
+                projected[i].fov = s.drawn[i].fov;
                 projected[i].subImage.swapchain = s.eyes[i].swapchain;
                 projected[i].subImage.imageRect = {{0, 0}, {int32_t(s.eyes[i].width), int32_t(s.eyes[i].height)}};
             }
@@ -1137,7 +1151,7 @@ void EndFrame(IDirect3DDevice9* device) {
             if(hud) {
                 // In the cockpit, ahead of the recentred eyepoint and a little below it.
                 const float width = s.live.hudWidth;
-                hudQuad.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT | XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
+                hudQuad.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
                 hudQuad.space = s.space;
                 hudQuad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
                 hudQuad.subImage.swapchain = s.hud.swapchain;
@@ -1145,10 +1159,10 @@ void EndFrame(IDirect3DDevice9* device) {
                 if(s.live.hudFollow > 0.5f) {
                     // Following the view: the same place ahead of the eyes wherever you look.
                     hudQuad.space = s.view;
-                    hudQuad.pose = {{0, 0, 0, 1}, {0, s.live.hudHeight, -s.live.hudDistance}};
+                    hudQuad.pose = {{0, 0, 0, 1}, {s.live.hudSide, s.live.hudHeight, -s.live.hudDistance}};
                 } else {
                     hudQuad.pose.orientation = s.reference.orientation;
-                    const XrVector3f offset = Rotate(s.reference.orientation, {0, s.live.hudHeight, -s.live.hudDistance});
+                    const XrVector3f offset = Rotate(s.reference.orientation, {s.live.hudSide, s.live.hudHeight, -s.live.hudDistance});
                     hudQuad.pose.position = {s.reference.position.x + offset.x, s.reference.position.y + offset.y,
                                              s.reference.position.z + offset.z};
                 }
@@ -1157,13 +1171,15 @@ void EndFrame(IDirect3DDevice9* device) {
                     placed = int(s.live.hudFollow > 0.5f);
                     Log("VR: race HUD %s", placed ? "follows your view" : "fixed in the cockpit");
                 }
-                hudQuad.size = {width, width / (s.displayAspect > 0 ? s.displayAspect : float(s.hud.width) / float(s.hud.height))};
+                hudQuad.size = {width, width / Shape(s.hud)};
                 layers[layerCount++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&hudQuad);
             }
             if(!s.stereoFrames++) Log("VR: first stereo frame submitted%s", hud ? " with the HUD layer" : "");
+            const float up = std::tan(s.drawn[0].fov.angleUp), down = std::tan(s.drawn[0].fov.angleDown);
+            s.shown = {{s.eyes[0].texture.Get(), s.eyes[1].texture.Get()}, up / (up - down), hud ? s.hud.texture.Get() : nullptr};
+            s.shown.shape = Shape(s.hud);
             // Video memory: the menu screen's images (eye-sized) are let go a few seconds into the
             // race and made again when the menus come back.
-            s.mirror = s.eyes[0].surface.Get();
             s.flatRun = 0;
             if(++s.stereoRun == 300 && s.screen.swapchain) {
                 ReleasePlane(s.screen);
@@ -1175,9 +1191,8 @@ void EndFrame(IDirect3DDevice9* device) {
             }
             ++s.copied;
         }
-    } else if(s.shouldRender && CopyScreen(device)) {
+    } else if(s.shouldRender && CopyScreen(device, again)) {
         if(ScreenCurved()) {
-            const float aspect = s.displayAspect > 0 ? s.displayAspect : float(s.screen.width) / float(s.screen.height);
             cylinder.space = s.space;
             cylinder.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
             cylinder.subImage.swapchain = s.screen.swapchain;
@@ -1185,7 +1200,7 @@ void EndFrame(IDirect3DDevice9* device) {
             cylinder.pose = ScreenPose();
             cylinder.radius = ScreenRadius();
             cylinder.centralAngle = (std::min)(s.live.screenWidth / cylinder.radius, 6.2f);
-            cylinder.aspectRatio = aspect;
+            cylinder.aspectRatio = Shape(s.screen);
             layers[layerCount++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&cylinder);
             if(!s.copied++ || !s.curvedTold) Log("VR: curved screen frame submitted (radius %.2f m)", cylinder.radius);
             s.curvedTold = true;
@@ -1196,11 +1211,12 @@ void EndFrame(IDirect3DDevice9* device) {
             quad.subImage.swapchain = s.screen.swapchain;
             quad.subImage.imageRect = {{0, 0}, {int32_t(s.screen.width), int32_t(s.screen.height)}};
             quad.pose = ScreenPose();
-            quad.size = {width, width / (s.displayAspect > 0 ? s.displayAspect : float(s.screen.width) / float(s.screen.height))};
+            quad.size = {width, width / Shape(s.screen)};
             layers[layerCount++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quad);
             if(!s.copied++) Log("VR: first screen frame submitted");
         }
-        s.mirror = s.screen.surface.Get();
+        s.shown.screen = s.screen.texture.Get();
+        s.shown.shape = Shape(s.screen);
         // Likewise the eye and HUD images in the menus (the next track loads there).
         s.stereoRun = 0;
         if(++s.flatRun == 600 && (s.eyes[0].swapchain || s.hud.swapchain)) {
@@ -1234,6 +1250,7 @@ void BeginFrame() {
     QueryPerformanceCounter(&waited);
     static unsigned stereoBefore = 0;
     perf_summary::OnXrFrame(state.predictedDisplayPeriod, s.stereoFrames != stereoBefore, Ms(waiting, waited), s.eyeWidth, s.eyeHeight);
+    diagnostics::OnHeadset(Ms(waiting, waited), s.stereoFrames != stereoBefore);
     stereoBefore = s.stereoFrames;
     if(s.lastWait.QuadPart) {
         const double ms = Ms(s.lastWait, waited);
@@ -1253,6 +1270,15 @@ void BeginFrame() {
     s.headValid = XR_SUCCEEDED(xrLocateSpace(s.view, s.space, s.displayTime, &head)) && (head.locationFlags & valid) == valid;
     if(s.headValid) s.head = head.pose;
     s.headTracked = s.headValid && (head.locationFlags & XR_SPACE_LOCATION_POSITION_TRACKED_BIT);
+    if(s.spaceChanges && s.headValid && s.displayTime >= s.spaceChangeTime) {
+        // Recentred in the headset's own way (or its room has moved): the places kept in the old space are
+        // elsewhere now. The cockpit, the menu screen and an open panel come to where the head is, as with our own key.
+        s.spaceChanges = false;
+        Log("VR: the headset has moved its room; what is around you is put in front of you again");
+        s.recenterRequested = true;
+        PlaceScreen();
+        if(panel::IsOpen()) PlacePanel();
+    }
     XrViewLocateInfo locate{XR_TYPE_VIEW_LOCATE_INFO};
     locate.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
     locate.displayTime = s.displayTime;
@@ -1266,10 +1292,11 @@ void BeginFrame() {
     if(s.viewsValid && GetConfig().fovPercent < 100) { // the field of view crop: each tangent scaled
         const float crop = float(GetConfig().fovPercent) / 100;
         for(XrView& view : s.views) {
-            view.fov.angleLeft = std::atan(std::tan(view.fov.angleLeft) * crop);
-            view.fov.angleRight = std::atan(std::tan(view.fov.angleRight) * crop);
             view.fov.angleUp = std::atan(std::tan(view.fov.angleUp) * crop);
             view.fov.angleDown = std::atan(std::tan(view.fov.angleDown) * crop);
+            if(GetConfig().fovFullWidth) continue;
+            view.fov.angleLeft = std::atan(std::tan(view.fov.angleLeft) * crop);
+            view.fov.angleRight = std::atan(std::tan(view.fov.angleRight) * crop);
         }
     }
     // The menu screen goes where the head is once it is tracked: some runtimes (Virtual Desktop)
@@ -1282,6 +1309,12 @@ void BeginFrame() {
         const float dx = h.x - a.x, dy = h.y - a.y, dz = h.z - a.z;
         if(dx * dx + dy * dy + dz * dz > 0.5f * 0.5f) PlaceScreen();
     }
+    if(s.headValid && s.screenPlaced && !s.wasStereo) {
+        float screen[16], seenFrom[16];
+        EyePose({s.screenAnchor.orientation, {}}, screen);
+        EyePose(s.head, seenFrom);
+        head_sound::Head(screen, seenFrom, seenFrom);
+    }
     FollowScreen();
     PollRecenterKey();
     PollSeatCar();
@@ -1290,6 +1323,16 @@ void BeginFrame() {
     PollPerfKey();
     PollVrKey();
     PollShotKey();
+}
+
+// VR is over while GRID goes on: the headset is let go, and the images that were made for it (some hundred
+// megabytes on the graphics card).
+void LetGo(IDirect3DDevice9* device) {
+    if(!s.instance) return;
+    if(s.fence12) WaitForGpu();
+    if(device->TestCooperativeLevel() == D3D_OK) // a lost device carries nothing out any more (d3d9_queue.h), and GRID closes
+        for(Plane* plane : {&s.screen, &s.eyes[0], &s.eyes[1], &s.hud}) ReleasePlane(*plane);
+    Shutdown();
 }
 
 } // namespace
@@ -1306,6 +1349,16 @@ IDirect3DSurface9* HudTarget(IDirect3DDevice9* device, UINT width, UINT height) 
 }
 
 void MarkHudFrame() noexcept { s.hudFrame = true; }
+
+HudPlace HudNow() noexcept {
+    HudPlace place{{s.live.hudSide, s.live.hudHeight, -s.live.hudDistance}, s.live.hudWidth / Shape(s.hud) / 2, s.live.hudFollow > 0.5f};
+    if(!place.follows) { // it stands before the recentred eyes, and those are in the seat
+        place.centre[0] += s.live.seatX;
+        place.centre[1] += s.live.seatY;
+        place.centre[2] += s.live.seatZ;
+    }
+    return place;
+}
 
 void SetDisplayAspect(float aspect) noexcept { s.displayAspect = aspect; }
 
@@ -1325,16 +1378,24 @@ bool Prepare(IUnknown** d3d12Device, IUnknown** d3d12Queue) noexcept {
         s.queue.CopyTo(reinterpret_cast<ID3D12CommandQueue**>(d3d12Queue));
         return true;
     }
-    if(!PrepareXr() || !PrepareDevices() || !CompileBlit() || !PrepareSession() || (metaRuntime && !PrepareViews())) {
+    memory_watch::Step("VR starts");
+    const bool runtime = PrepareXr();
+    if(runtime) memory_watch::Step("the OpenXR runtime is loaded");
+    const bool devices = runtime && PrepareDevices();
+    if(devices) memory_watch::Step("VR has its graphics devices");
+    if(!devices || !CompileBlit() || !PrepareSession() || (metaRuntime && !PrepareViews())) {
         Fail("OpenXR or device setup failed");
+        Shutdown(); // whatever is made of it already: the headset does not wait for pictures from GRID
         return false;
     }
+    memory_watch::Note("VR is set up");
     s.prepared = true;
     const Config& config = GetConfig();
     s.perfShown = config.fpsDisplay;
     s.live.hudDistance = config.hudDistance;
     s.live.hudWidth = config.hudWidth;
     s.live.hudHeight = config.hudDrop;
+    s.live.hudSide = config.hudSide;
     s.live.screenDistance = config.screenDistance;
     s.live.screenWidth = config.screenWidth;
     s.live.screenHeight = config.screenHeight;
@@ -1351,20 +1412,34 @@ const wchar_t* AdapterName() noexcept {
     return adapterName;
 }
 
-IDirect3DSurface9* MirrorImage() noexcept {
-    return s.mirror;
+const Shown& ShownNow() noexcept {
+    return s.shown;
 }
 
 bool Live() noexcept {
     return s.prepared && !s.failed && !s.exiting;
 }
 
+bool Paces() noexcept {
+    return s.frameBegun && !s.failed && !s.exiting;
+}
+
+void RecenterNext() noexcept {
+    s.recenterRequested = true;
+}
+
 void OnPresent(IDirect3DDevice9* device) noexcept {
-    s.mirror = nullptr;
-    if(!s.prepared || s.failed) return;
-    if(s.exiting) {
-        // The runtime ended the session (or Stop VR did): let the headset go once; GRID goes on flat.
-        if(stopRequested) Shutdown();
+    s.shown = {};
+    s.shown.shape = s.displayAspect;
+    if(panel::IsOpen() && (!s.prepared || s.failed || s.exiting || !s.running)) {
+        panel::Leave();
+        race_pause::Panel(false);
+    }
+    if(!s.prepared) return;
+    if(s.failed || s.exiting) {
+        // Failed: the headset does not wait for pictures that will not come. Stop VR, or the headset's software is
+        // closing: GRID goes on flat; SteamVR ends a program that holds on to the headset for some seconds more.
+        LetGo(device);
         return;
     }
     PollRequests();
@@ -1379,8 +1454,10 @@ void OnPresent(IDirect3DDevice9* device) noexcept {
 bool GetStereoEyes(IDirect3DDevice9* device, Eye (&eyes)[2]) noexcept {
     if(!s.prepared || s.failed || s.exiting || !s.running || !s.frameBegun || !s.shouldRender || !s.viewsValid || s.flatOnly) return false;
     if(!EnsureEyes(device)) return false;
-    if(!s.lastStereo || s.lastStereo + 1 != s.frames || s.recenterRequested) Recenter();
-    s.recenterRequested = false;
+    if(s.recenterRequested && s.headValid) {
+        Recenter();
+        s.recenterRequested = false;
+    }
     s.lastStereo = s.frames;
     const XrQuaternionf inverse = Conjugate(s.reference.orientation);
     for(int i = 0; i < 2; ++i) {
@@ -1423,8 +1500,22 @@ bool GetStereoEyes(IDirect3DDevice9* device, Eye (&eyes)[2]) noexcept {
 
 void MarkStereoFrame() noexcept { s.stereoFrame = true; }
 
+bool RepeatStereoFrame() noexcept {
+    if(!s.prepared || s.failed || !s.wasStereo || !s.viewsValid || !s.eyes[0].texture || !s.eyes[1].texture) return false;
+    s.lastStereo = s.frames;
+    s.stereoFrame = s.repeated = true;
+    return true;
+}
+
+void RepeatScreen() noexcept { s.repeatScreen = true; }
+
 void Shutdown() noexcept {
-    if(!s.prepared || !s.instance) return;
+    static std::atomic<bool> begun{false}, done{false};
+    if(!s.instance) return;
+    if(begun.exchange(true)) { // on the thread that draws, and GRID ends on another: not in the middle of it
+        for(int i = 0; i < 300 && !done; ++i) Sleep(10);
+        return;
+    }
     s.failed = true; // no further frames
     if(s.fence12) WaitForGpu();
     if(s.seatDirty) SaveSeat();
@@ -1445,6 +1536,7 @@ void Shutdown() noexcept {
     s.instance = XR_NULL_HANDLE;
     Log("VR: OpenXR shut down after %u frames (%u stereo)", s.frames, s.stereoFrames);
     LogFlush();
+    done = true;
 }
 
 void OnReset() noexcept {

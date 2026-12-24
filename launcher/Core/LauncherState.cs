@@ -7,11 +7,14 @@ namespace GRID1VR;
 
 internal enum GameState { Missing, Unreadable, UnknownBuild, Ready }
 
-// What the chosen folder holds. Pending: an earlier session was not put back; Foreign: another
-// mod's d3d9.dll is in the way of the renderer.
+// What the chosen folder holds. Pending: an earlier session was not put back (Left: what of it), or GRID runs in one;
+// Foreign: another mod's d3d9.dll is in the way of the renderer.
 internal sealed record GameCheck(GameState State, string Text, bool Pending = false, bool Running = false, bool Foreign = false)
 {
-    public bool CanLaunch => State is GameState.Ready or GameState.UnknownBuild && !Running && !Foreign;
+    public string Left { get; init; } = "";
+    // What another GRID 1 VR does with a session just now: Starting, Running (from another folder) or Restoring.
+    public SessionStage? Elsewhere { get; init; }
+    public bool CanLaunch => State is GameState.Ready or GameState.UnknownBuild && !Running && !Foreign && Elsewhere is null;
     public bool CanLaunchVr => State == GameState.Ready && CanLaunch;
 }
 
@@ -29,21 +32,25 @@ internal static partial class LauncherState
         game = game?.Trim() ?? "";
         if (game.Length == 0) return new(GameState.Missing, "Choose the folder Race Driver: GRID is in.");
         if (!GameInstall.LooksLikeGame(game)) return new(GameState.Missing, "Race Driver: GRID (grid.exe) is not in this folder.");
-        var pending = GameSession.Pending(game);
         var running = GameInstall.IsRunning(game);
+        var journal = running ? SessionJournal.Load(game) : GameSession.Unfinished(game);
+        // A launch without a window, or the restore guard of a launcher that was closed.
+        SessionStage? elsewhere = running || journal is null || !SessionJournal.Held(journal.Game) ? null
+            : GameInstall.IsRunning(journal.Game) ? SessionStage.Running : journal.ProcessId == 0 ? SessionStage.Starting : SessionStage.Restoring;
+        GameCheck Found(GameState state, string text, bool foreign = false) =>
+            new(state, text, journal is not null && elsewhere is null, running, foreign) { Left = journal?.Left(game) ?? "", Elsewhere = elsewhere };
         try
         {
             var exe = new FileInfo(GameInstall.ExePath(game));
             if (hashed.Path != exe.FullName || hashed.Length != exe.Length || hashed.Written != exe.LastWriteTimeUtc)
                 hashed = (exe.FullName, exe.Length, exe.LastWriteTimeUtc, GameInstall.KnownBuild(game, out _));
-            var foreign = !pending && !running && File.Exists(Path.Combine(game, GameSession.ProxyName));
-            return hashed.Build is { } build
-                ? new(GameState.Ready, $"GRID {build.Name}", pending, running, foreign)
-                : new(GameState.UnknownBuild, GameInstall.UnknownBuildText, pending, running, foreign);
+            var proxy = Path.Combine(game, GameSession.ProxyName);
+            var foreign = !running && File.Exists(proxy) && !GameSession.IsOwn(proxy);
+            return hashed.Build is { } build ? Found(GameState.Ready, $"GRID {build.Name}", foreign) : Found(GameState.UnknownBuild, GameInstall.UnknownBuildText, foreign);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            return new(GameState.Unreadable, "grid.exe cannot be read: " + error.Message, pending, running);
+            return Found(GameState.Unreadable, "grid.exe cannot be read: " + error.Message);
         }
     }
 
@@ -120,14 +127,20 @@ internal static partial class LauncherState
     public static void OpenUrl(string target) => Process.Start(new ProcessStartInfo(target) { UseShellExecute = true })?.Dispose();
 
     // The Xbox controller buttons that can open the settings panel in the headset (not the ones the
-    // panel itself uses, nor Start, the game's pause).
+    // panel itself uses, nor Start, the game's pause). In GRID's own two layouts neither stick is pressed for
+    // anything, View starts a Flashback, and LB and RB change gear or the camera.
     public static readonly (string Name, int Mask)[] PanelPadButtons =
-        [("None", 0), ("View (Back)", 0x20), ("Left stick click", 0x40), ("Right stick click", 0x80), ("LB", 0x100), ("RB", 0x200)];
+        [("None", 0), ("Right stick click", 0x80), ("Left stick click", 0x40), ("View (Back)", 0x20), ("LB", 0x100), ("RB", 0x200)];
 
-    // Seat positions saved in the game, the one for all cars first.
-    public static (List<SeatPosition> Seats, string? Error) Seats()
+    // Seat positions saved in the game with their cars' names, the one for all cars first.
+    public static (List<(SeatPosition Seat, string Name)> Seats, string? Error) Seats(string game)
     {
-        try { return ([.. SeatPositions.Load().OrderBy(seat => seat.Car == SeatPosition.AllCars ? "" : seat.Car)], null); }
+        try
+        {
+            var seats = SeatPositions.Load();
+            var lists = seats.Count == 0 ? new() : GameLists.For(game);
+            return ([.. seats.Select(seat => (Seat: seat, Name: seat.Name(lists))).OrderBy(row => row.Seat.Car != SeatPosition.AllCars).ThenBy(row => row.Name, StringComparer.CurrentCulture)], null);
+        }
         catch (IOException error) { return ([], "The seat positions could not be read: " + error.Message); }
     }
 

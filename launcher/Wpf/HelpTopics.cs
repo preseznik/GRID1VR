@@ -21,7 +21,7 @@ internal static class HelpTopics
             - Start your headset's software on the PC and put the headset where you can reach it.
             - Click **Launch VR**. Steam starts by itself if it is not running.
             - GRID's menus are on a large screen ahead of you. Use them as you always do.
-            - In the car the race is in 3D around you. Sit as you drive, look straight ahead and press {Recentre(s)}.
+            - In the car the race is in 3D around you. As it starts, straight ahead is where you look at that moment. To set it again, sit as you drive, look straight ahead and press {Recentre(s)}.
             - If the seat is not right, open the settings panel with {Panel(s)} and move it.
             - Quit GRID as usual. The launcher then puts the original files back.
 
@@ -31,6 +31,8 @@ internal static class HelpTopics
             """),
         new("Drive", "Drive", s => $"""
             **Race Driver: GRID** is where the game is on this PC. The launcher finds it in your Steam libraries. VR needs version 1.30 from Steam.
+
+            **Where GRID starts**: at its menus, or straight in a race of its Race Day, in VR and on the monitor. The lists have what your career has opened there, by GRID's own names. **As in GRID** leaves the difficulty as you last set it in the game. When you leave the race, GRID closes.
 
             **In the headset** lists your keys.
 
@@ -57,37 +59,62 @@ internal static class HelpTopics
 
             ## If it does not run smoothly
             Press {Rate(s)} in the car to see the frame rate. It should stay at your headset's own rate, 72, 80 or 90 for most.
-            - Limited by the graphics card: lower the resolution per eye, then the antialiasing.
+            - Limited by the graphics card: lower the resolution per eye, then the antialiasing. With **Advanced** on, a smaller **Field of view** helps too.
             - Limited by the processor: lower the graphics quality, and race against fewer cars. A lower resolution does not help here.
 
             ## For VR only
             These settings are used in a VR session and do not change how GRID looks on the monitor.
             """),
         new("Cockpit", "Cockpit", s => $"""
+            ## What is in 3D
+            The cockpit, bonnet and bumper views are. GRID's chase cameras, the garage, replays and the pause menu are on the flat screen, because a camera that moves without you is uncomfortable. {Switch(s)} puts the whole race on the flat screen, and back.
+
             ## Seat
             Look straight ahead and press {Recentre(s)}. If you sit too low, too far back or to one side after that, hold **Ctrl** and use the numpad: 8 and 2 move you forward and back, 4 and 6 to the sides, 9 and 3 up and down, and 5 puts the seat back. The settings panel, {Panel(s)}, does the same.
             Each car keeps its own seat. A car you never moved uses the last one you set for all cars, or GRID's.
 
             ## Steering wheel
-            GRID's steering wheel turns less than most real ones. **Turns as far as your own wheel** matches the two: set the rotation to what your wheel's own software says. With a controller, leave it off.
+            GRID's steering wheel turns less than most real ones. **Turns as far as your own wheel** makes it stand as yours does, degree for degree: set the rotation to what your wheel's own software says. With a controller it turns as GRID turns it.
 
             ## If you feel unwell
             Leave **Steady camera** and **Keep the horizon level** on, and **Outside cameras in 3D too** off. Take a break as soon as you notice it. It gets easier over the first days.
 
             ## Race HUD and menu screen
             Both are panels in the room around you. Set their distance and size here, or in the settings panel while you look at them. Parts of the race HUD you do not need can be left out in VR; on the monitor it stays whole.
+
+            ## Sound
+            **Sounds stay in place** is for headphones, the headset's own too: they turn with your head, and what you hear would turn along. Loudspeakers in the room do not. If you listen through those, turn it off, or the sounds move the wrong way.
             """),
         new("Controls", "Controls", s => $"""
             The keys here work while GRID runs in VR. Click one and press the key you want for it. Recentre and the switch between 3D and the flat screen can have a button on your wheel or controller as well.
 
             ## The settings panel
-            Open it with {Panel(s)}, or with a button on an Xbox controller. The arrow keys or the D-pad choose a line and change it. Enter or A saves, Esc or B leaves it as it was.
+            Open it with {Panel(s)}, or with a button on an Xbox controller. It has a page for the seat, one for the race HUD and one for the menu screen, and shows the keys it uses:
+            - The arrow keys move the seat up, down, back and forward, with **Shift** to the sides. On the other pages they move the HUD or the screen, and **−** and **+** make it smaller and larger.
+            - **H** turns to the next page. **Enter** saves, **Esc** puts everything back.
+            - On a controller it is the D-pad, LB and RB, and LT and RT. X turns the page, A saves, B puts everything back.
+
+            GRID does not get these keys while the panel is open.
 
             ## Force feedback and rumble
             **Wheel weight** is how hard your wheel pulls and how heavy it turns, **Wheel vibration** the kerbs, bumps and impacts. If the wheel's own software clips the strongest forces, set the weight lower. **Controller rumble** makes the weak parts of GRID's rumble stronger. GRID's own setting for vibration has to be on.
 
-            ## Wheel, pedals and gears
-            They are set up in GRID, under Options.
+            **Engine rumble** and **Braking rumble** are extra, on the controller you drive with: the engine's revs and gear changes, the brakes and locking wheels. A controller you have not touched for 20 seconds stays still, so it does not buzz on the table while you drive with a wheel.
+
+            ## Wheel, pedals and shifter
+            GRID knows the wheels of 2008. If yours is newer, or your pedals or shifter are devices of their own, set them up here. The launcher asks before it starts GRID with a wheel that would do nothing.
+            1. Click **Set up step by step** and do what it asks: turn the wheel, press a pedal, pull a paddle. What you leave out stays as GRID has it.
+            2. Tick **Drive with the controls set here**. GRID gets them for every session, in VR and on the monitor.
+            3. Set the steering: **Full lock in GRID after** is how far you turn your wheel for GRID's full lock. Less is quicker.
+
+            Click a single key or input to change only that one. The button beside an axis sets its dead zone and travel, and shows where it stands now. In a race these count, not the dead zones in GRID's own options. If the setup picks up the wrong device, click **Picks up the wrong one?** and choose yours. The lamps light up while a control is used.
+
+            Change your controls here while this is on: what you change in GRID's own options then lasts for that session only. The controls in your GRID career stay as they were.
+
+            A shifter with a place for every gear works when GRID's gears are set to manual.
+
+            ## Telemetry
+            GRID can tell other programs how fast you go, the gear, the pedals and the forces on the car: for a motion seat, a dashboard on a second screen or shakers under the seat. It does not send the engine's revs. Tick **Send telemetry while GRID runs** and choose GRID or a Codemasters game in the other program. If that program runs on another PC or a phone, enter that device's address. GRID sends to one place only: with a D-BOX seat that GRID itself moves, leave this off.
             """),
         new("System", "System", _ => """
             ## Headset software
@@ -104,7 +131,10 @@ internal static class HelpTopics
             """),
         new("Trouble", "If something goes wrong", s => $"""
             ## GRID runs on the monitor only
-            The launcher says why when GRID closes. Most often the headset was not connected, or its software was not running. Then try another headset software under System.
+            The launcher says why. Most often the headset was not connected, or its software was not running. Then try another headset software under System.
+
+            ## VR ends in the middle of a race
+            If the headset's software closes or loses the headset, GRID goes on on the monitor. Quit it and launch again for VR.
 
             ## The picture is off to one side
             Look straight ahead and press {Recentre(s)}.
@@ -112,14 +142,20 @@ internal static class HelpTopics
             ## GRID closes or looks wrong
             Under System, turn off the OpenXR add-ons for GRID. Then lower the resolution and antialiasing under Graphics: when the graphics card runs out of memory, GRID closes.
 
+            ## GRID closes by itself after a while
+            GRID looks for cheating tools while it runs, and closes when one is open on the PC, such as Cheat Engine. Close it before you play. The launcher says so when that was the reason.
+
             ## Another mod is in the way
             GRID 1 VR needs the place of `d3d9.dll` in the game folder. If another mod has put its own there, move that file out while you play in VR.
 
             ## After a crash or a power cut
             Click **Restore original files**, or launch again, which does it first.
 
+            ## The launcher's window does not open
+            Open it again. If the graphics driver was the reason, it now draws the window without the graphics card.
+
             ## Reporting a problem
-            Open logs shows the newest session. Attach `launcher.log`, `proxy.log` and, after a crash, the `.dmp` file.
+            Open logs shows the newest session. Attach `launcher.log`, `proxy.log` and, after a crash, the `.dmp` file. If GRID stutters or looks wrong, tick **Write more into the logs** under System first, then drive once more.
             """),
         new("New", "What's new", _ => Changelog.Read() is { } text ? Trimmed(text) : "The list of changes is missing next to GRID1VR.exe."),
         new("About", "About", _ => $"""

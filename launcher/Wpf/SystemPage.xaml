@@ -35,6 +35,7 @@
         <StackPanel><Button x:Name="CleanUp" HorizontalAlignment="Left" Content="Clean up…" Click="CleanUpClick"/><TextBlock Style="{DynamicResource Hint}" Margin="0,8,0,0" Text="Lists old logs, downloaded installers and leftovers. You choose what goes to the Recycle Bin."/></StackPanel>
         <StackPanel><Button x:Name="Defaults" HorizontalAlignment="Left" Content="Restore defaults…" Click="DefaultsClick"/><TextBlock Style="{DynamicResource Hint}" Margin="0,8,0,0" Text="Every setting as it was at first. The GRID folder, the headset software and your seats stay."/></StackPanel>
       </g:Columns>
+      <g:Option x:Name="Diagnostics" Margin="0,18,0,0" Content="Write more into the logs" Note="For a bug report when GRID stutters or looks wrong: the frame rate, the load and the memory every second, and which other programs' files are in GRID. It changes nothing in the game."/>
     </StackPanel></g:Section>
   </StackPanel>
 </g:SettingsPage>

@@ -18,13 +18,14 @@ internal sealed record LauncherNow
     public bool Advanced { get; init; }
     public LaunchSteps? Steps { get; init; } // a session this launcher runs, until its files are back
     public bool VrRunning { get; init; } // GRID runs with the headset, started here or by an earlier launcher
+    public string? VrEnded { get; init; } // it was started for the headset and goes on without: why, "" after Stop VR
     public string RuntimeProblem { get; init; } = "";
 
     public bool Starting => Steps is { Starting: true };
     // GRID runs in a session of ours; the launcher may have been opened again meanwhile.
     public bool Running => Steps is { Running: true } || Steps is null && Game is { Running: true, Pending: true };
     public bool Restoring => Steps is { Stage: SessionStage.Restoring };
-    public bool Idle => Steps is null && !Running;
+    public bool Idle => Steps is null && !Running && Game.Elsewhere is null;
     public bool CanLaunch => Looked && Idle && Game.CanLaunch;
     public bool CanLaunchVr => Looked && Idle && Game.CanLaunchVr;
     public bool CanRestore => Looked && Idle && Game is { Pending: true, Running: false };
@@ -54,7 +55,9 @@ internal sealed partial class Shell : UserControl
         save = new() { Interval = TimeSpan.FromMilliseconds(600) };
     private CancellationTokenSource? cancel;
     private Action? whenDone;
-    private bool closed, refreshing, looking, looked, vrRunning;
+    private bool closed, refreshing, looked, vrRunning;
+    private string? vrEnded;
+    private readonly SemaphoreSlim looks = new(1, 1); // one Look at a time
     private string page = "Drive", helpFrom = "Drive";
     private double helpFromOffset;
     private int layout = -1;
@@ -64,6 +67,8 @@ internal sealed partial class Shell : UserControl
     public UpdateFlow Updating { get; }
     public GameCheck Game { get; private set; } = new(GameState.Missing, "");
     public IReadOnlyList<string> Installs { get; private set; } = [];
+    // What a session can start with, in the career GRID has now.
+    public RaceDay Races { get; private set; } = RaceDay.None;
     public LaunchSteps? Steps { get; private set; }
     // The running VR session as measured so far, otherwise the newest one that was measured.
     public VrReport? Report { get; private set; }
@@ -103,7 +108,7 @@ internal sealed partial class Shell : UserControl
         Ui.Tip(AdvancedView, "Shows every setting. Switching never changes one.");
         AdvancedView.Ticked += value => { if (!refreshing) Edit(s => s.SimpleView = !value); };
         AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler((_, e) => { if (e.OriginalSource is HelpLink link) ShowHelp(link.Topic); }));
-        look.Tick += async (_, _) => await Look();
+        look.Tick += async (_, _) => { if (looks.CurrentCount > 0) await Look(); };
         clock.Tick += (_, _) => Session.ShowDial(Now);
         save.Tick += (_, _) => SaveNow();
         SizeChanged += (_, e) => Arrange(e.NewSize.Width);
@@ -144,13 +149,15 @@ internal sealed partial class Shell : UserControl
         return false;
     }
 
-    // Reads what changes outside the launcher. everything: also what only changes with a session.
+    // Reads what changes outside the launcher. everything: also what only changes with a session. Asked for
+    // during another, it follows that one, which may have read what is no longer so.
     internal async Task Look(bool everything = false)
     {
-        if (looking || closed) return;
-        looking = true;
+        await looks.WaitAsync();
+        var ended = false;
         try
         {
+            if (closed) return;
             var folder = GameFolder;
             var runtime = Settings.Runtime;
             var seen = await Task.Run(() =>
@@ -158,33 +165,35 @@ internal sealed partial class Shell : UserControl
                 var installs = everything ? Work.Installs() : null;
                 if (folder.Length == 0 && installs is { Count: > 0 }) folder = installs[0];
                 var vr = folder.Length > 0 ? Work.VrFolder(folder) : null;
-                return (Folder: folder, Installs: installs, Game: Work.Check(folder), Vr: vr,
-                    Live: vr is null ? null : Work.Report(vr), Last: everything ? Work.Report(null) : null, Size: everything ? Work.HeadsetSize() : null,
+                return (Folder: folder, Installs: installs, Game: Work.Check(folder), Races: Work.Races(folder), Vr: vr,
+                    Live: vr is null ? null : Work.Report(vr), VrEnded: vr is null ? null : Work.VrEnded(vr, runtime), Last: everything ? Work.Report(null) : null, Size: everything ? Work.HeadsetSize() : null,
                     Problem: everything ? Work.RuntimeProblem(runtime) : null);
             });
             if (closed) return;
+            if (Work.MergePanel(Settings)) SaveSoon(); // what the panel in the headset saved, while the session goes on
             if (GameFolder.Length == 0 && seen.Folder.Length > 0) { Settings.GameFolder = seen.Folder; SaveSoon(); }
             else if (!string.Equals(GameFolder, seen.Folder, StringComparison.OrdinalIgnoreCase)) return; // chosen anew meanwhile
             looked = true;
-            Game = seen.Game;
-            var ended = vrRunning && seen.Vr is null;
-            vrRunning = seen.Vr is not null;
+            (Game, Races) = (seen.Game, seen.Races);
+            ended = vrRunning && seen.Vr is null;
+            (vrRunning, vrEnded) = (seen.Vr is not null, seen.VrEnded);
             if (seen.Installs is not null) Installs = seen.Installs;
             if (everything) (Report, HeadsetSize) = (seen.Last, seen.Size);
             if (vrRunning) Report = seen.Live;
             if (seen.Problem is not null && Settings.Runtime == runtime) RuntimeProblem = seen.Problem;
             Refresh();
-            if (ended && Steps is null) { looking = false; await Look(everything: true); } // an earlier launcher's session has just ended
         }
         catch (Exception error) when (LauncherWork.Expected(error)) { if (!closed) Say(error.Message); }
-        finally { looking = false; }
+        finally { looks.Release(); }
+        if (ended && Steps is null) await Look(everything: true); // an earlier launcher's session has just ended
     }
 
     // --- Drawing the current state ---
 
     public LauncherNow Now => new()
     {
-        Game = Game, Looked = looked, Advanced = !Settings.SimpleView, Steps = Steps, VrRunning = vrRunning || Steps is { Running: true, Vr: true }, RuntimeProblem = RuntimeProblem,
+        Game = Game, Looked = looked, Advanced = !Settings.SimpleView, Steps = Steps, RuntimeProblem = RuntimeProblem,
+        VrRunning = vrEnded is null && (vrRunning || Steps is { Running: true, Vr: true }), VrEnded = vrEnded,
     };
 
     // Every change ends here: the whole window is brought in line with the state.
@@ -353,7 +362,7 @@ internal sealed partial class Shell : UserControl
     {
         if (folder == GameFolder) return;
         Edit(s => s.GameFolder = folder);
-        (looked, vrRunning) = (false, false);
+        (looked, vrRunning, vrEnded) = (false, false, null);
         Refresh();
         await Look();
     }
@@ -365,14 +374,17 @@ internal sealed partial class Shell : UserControl
         if (Steps is not null || closed || !SaveNow()) return;
         var steps = Steps = new LaunchSteps(vr);
         cancel = new CancellationTokenSource();
-        Notice = "";
+        (Notice, vrEnded) = ("", null);
         clock.Start();
         Refresh();
-        string outcome;
+        var outcome = "";
+        var setUp = false;
         try
         {
             var progress = new Progress<SessionProgress>(update => { steps.Report(update); Refresh(); });
-            outcome = (await Work.Run(SessionRequest.From(Settings, GameFolder, vr), progress, cancel.Token)).Outcome;
+            var request = SessionRequest.From(Settings, GameFolder, vr);
+            (var start, setUp) = await ControllersReady(request.Controls);
+            if (start) outcome = (await Work.Run(request, progress, cancel.Token)).Outcome;
         }
         catch (OperationCanceledException) { outcome = "Launch cancelled. The original files are back."; }
         catch (Exception error) when (LauncherWork.Expected(error)) { outcome = error.Message; }
@@ -387,7 +399,35 @@ internal sealed partial class Shell : UserControl
         if (Work.MergePanel(Settings)) { SaveSoon(); SaveNow(); } // what the panel in the headset changed
         Say(outcome);
         if (whenDone is { } done) { whenDone = null; done(); return; }
+        if (setUp) { Open("Controls"); ((ControlsPage)made["Controls"]).SetUp(); }
         await Look(everything: true);
+    }
+
+    // Asks before a controller would do nothing in GRID: one that is set up here and not connected now, or a
+    // wheel GRID does not know. Start: the session may begin. SetUp: the player wants to set the wheel up first.
+    private async Task<(bool Start, bool SetUp)> ControllersReady(DrivingControls controls)
+    {
+        var window = Window.GetWindow(this) is { } shown ? new WindowInteropHelper(shown).Handle : 0;
+        var game = GameFolder;
+        List<string> missing;
+        string unknown;
+        try
+        {
+            (missing, unknown) = await Task.Run(() =>
+            {
+                using var connected = Work.Controllers(window);
+                return (controls.Enabled ? controls.Missing(connected.Devices) : [], controls.Unknown(connected.Devices, Work.KnownToGrid(game)));
+            });
+        }
+        catch (Exception error) when (LauncherWork.Expected(error)) { return (true, false); } // it cannot be told
+        if (missing.Count > 0)
+            return (Ask("Start GRID", $"Not connected: {string.Join(", ", missing)}", "The controls you set for GRID need it. Connect it first, or start without it: those controls then do nothing.", "Start without it"), false);
+        if (unknown.Length == 0 || unknown == Settings.WheelLeftOut) return (true, false);
+        var ask = new QuestionView("Start GRID", $"GRID does not know your {unknown}", "It does nothing in the game until it is set up. The launcher asks for one control after the other, and GRID gets them for each session.",
+            ["Set it up", "Start without it"]);
+        Present(ask);
+        if (ask.Answer == 1) Edit(s => s.WheelLeftOut = unknown); // not asked again
+        return (ask.Answer == 1, ask.Answer == 0);
     }
 
     public void Cancel()
@@ -404,6 +444,7 @@ internal sealed partial class Shell : UserControl
         if (!Ask("End session", "End this session?", "GRID closes. What you have not finished in it is lost, the same as when you close its window.", "End session")) return;
         Say("Closing GRID…");
         if (!await Work.End(GameFolder)) Say("GRID could not be closed from here. Quit it in the game.");
+        else if (Steps is null) Say("GRID is closed. The original files are put back."); // by the restore guard
     }
     public async void Restore()
     {

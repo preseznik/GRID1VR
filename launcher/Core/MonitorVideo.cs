@@ -68,8 +68,26 @@ internal static class MonitorVideo
         return "normal";
     }
 
-    // What the choice writes ("element@attribute" and its value), and lines for the log.
-    public static Dictionary<string, string> Values(string game, MonitorVideoChoice choice, List<string> notes)
+    // GRID asks whether to keep a size that is not the one it ran with last, and starts itself again when
+    // nobody answers: this one counts as kept.
+    public static void Confirm(Dictionary<string, string> values, int width, int height)
+    {
+        values["resolution@oldWidth"] = width.ToString(CultureInfo.InvariantCulture);
+        values["resolution@oldHeight"] = height.ToString(CultureInfo.InvariantCulture);
+    }
+
+    // The refresh rate to write for a full-screen size: GRID drops a size the monitor does not have at
+    // exactly that rate. The rate itself when it does or the size is not known, else the next lower one, else the lowest.
+    public static int Rate(List<(string Size, List<int> Rates)> modes, int width, int height, int wanted)
+    {
+        var size = string.Create(CultureInfo.InvariantCulture, $"{width}x{height}");
+        if (modes.FirstOrDefault(mode => mode.Size == size).Rates is not { Count: > 0 } rates || rates.Contains(wanted)) return wanted;
+        return rates.Where(rate => rate < wanted).DefaultIfEmpty(rates.Min()).Max();
+    }
+
+    // What the choice writes ("element@attribute" and its value), and lines for the log. settings: GRID's
+    // own, for what is not chosen; modes: what the monitor can show.
+    public static Dictionary<string, string> Values(string game, MonitorVideoChoice choice, List<string> notes, HardwareSettings settings, List<(string Size, List<int> Rates)> modes)
     {
         var values = new Dictionary<string, string>();
         void Take(Dictionary<string, string> more) { foreach (var (key, value) in more) values[key] = value; }
@@ -84,17 +102,23 @@ internal static class MonitorVideo
             values["resolution@width"] = size.Width.ToString(CultureInfo.InvariantCulture);
             values["resolution@height"] = size.Height.ToString(CultureInfo.InvariantCulture);
             values["resolution@aspect"] = Aspect(size.Width, size.Height);
+            Confirm(values, size.Width, size.Height);
             notes.Add($"Resolution {size.Width}x{size.Height}.");
         }
-        if (choice.Refresh is >= 24 and <= 1000)
-        {
-            values["refreshRate@rate"] = choice.Refresh.ToString(CultureInfo.InvariantCulture);
-            notes.Add($"Refresh rate {choice.Refresh} Hz.");
-        }
+        else size = settings.Resolution ?? default;
         if (choice.Display is "fullscreen" or "window")
         {
             values["resolution@fullscreen"] = choice.Display == "fullscreen" ? "true" : "false";
             notes.Add(choice.Display == "fullscreen" ? "Fullscreen." : "In a window.");
+        }
+        var own = int.TryParse(settings["refreshRate@rate"], NumberStyles.None, CultureInfo.InvariantCulture, out var current) ? current : 60;
+        var wanted = choice.Refresh is >= 24 and <= 1000 ? choice.Refresh : own;
+        var window = (values.GetValueOrDefault("resolution@fullscreen") ?? settings["resolution@fullscreen"]) == "false";
+        var rate = window ? wanted : Rate(modes, size.Width, size.Height, wanted);
+        if (rate != own)
+        {
+            values["refreshRate@rate"] = rate.ToString(CultureInfo.InvariantCulture);
+            notes.Add(rate == wanted ? $"Refresh rate {rate} Hz." : $"Refresh rate {rate} Hz: the monitor has no {wanted} Hz at {size.Width}x{size.Height}.");
         }
         if (choice.Vsync is "on" or "off")
         {

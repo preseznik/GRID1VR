@@ -2,7 +2,7 @@
 #include <cstdint>
 
 // Builds of grid.exe the mod knows. Every game address the mod uses is listed per build, each code
-// address with the bytes that must be found there before anything is hooked or called. An unknown
+// address with the bytes that must be found there before anything is attached to or called. An unknown
 // build runs unmodified; on a known build, a feature whose addresses are not known for it (zero) or
 // whose bytes differ stays off.
 //
@@ -32,6 +32,13 @@ inline constexpr KnownBuild kKnownBuilds[Count] = {
 struct Site {
     uintptr_t at;
     const char* bytes;
+};
+
+// An entry in one of the game's own tables (a class's functions, for the most part) and the function it
+// holds: where the mod takes part without changing the program's code (table_hook.h).
+struct Slot {
+    uintptr_t at;
+    Site function;
 };
 
 // The game's bytes at site.at match (false for an unknown site, at 0, or one outside the image).

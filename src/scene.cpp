@@ -1,96 +1,92 @@
 #include "scene.h"
 #include "matrix.h"
-#include <cctype>
 
 namespace grid1vr::scene {
 namespace {
 
-// Data addresses, per build (0: not known for it).
-constexpr uintptr_t kCameraVtable[build::Count] = {0};
+// Data addresses, per build: the camera node's table of functions, and VehicleManagerPlugin with the car
+// manager.
+constexpr uintptr_t kCameraVtable[build::Count] = {0xD46AF8};
+constexpr Plugin kCarPlugin[build::Count] = {{0xE3B058, 0xCF29F8, 0x7C}};
 
-// A main view: its camera plugin, and that plugin's camera node.
-constexpr unsigned kViewCameraPlugin = 0x24, kPluginCamera = 0x54;
+// A car: its pose this frame and its body's box; the car manager: whether the player's body is drawn.
+constexpr unsigned kCarWorld = 0x90, kCarBoxMin = 0xD0, kCarBoxMax = 0xE0;
+constexpr unsigned kPlayerBodyShown = 0x1CD4;
 
-// The car manager: how many cars, and the cars.
-constexpr unsigned kCarCount = 0x38, kCars = 0x690;
-// A car: its pose, its body's box, and the list of its resources, whose names tell its folder.
-constexpr unsigned kCarWorld = 0x40, kCarBoxMin = 0xC0, kCarBoxMax = 0xD0, kCarResources = 0xE0;
-constexpr char kCarFolder[] = "neon:/data/cars/";
-
-BYTE* manager{};
-char playerId[16]{};
-
-const BYTE* FirstCar() {
-    if(!manager || *reinterpret_cast<const int*>(manager + kCarCount) < 1) return nullptr;
-    return *reinterpret_cast<const BYTE* const*>(manager + kCars);
-}
-
-void FindId(char (&id)[16]) {
-    id[0] = 0;
-    __try {
-        const BYTE* car = FirstCar();
-        const BYTE* list = car ? *reinterpret_cast<const BYTE* const*>(car + kCarResources) : nullptr;
-        for(int at = 0; list && at < 0x400 && !id[0]; at += 4) {
-            const BYTE* entry = *reinterpret_cast<const BYTE* const*>(list + at);
-            if(reinterpret_cast<uintptr_t>(entry) < 0x10000 || IsBadReadPtr(entry, 8)) continue;
-            const char* path = *reinterpret_cast<const char* const*>(entry + 4);
-            if(reinterpret_cast<uintptr_t>(path) < 0x10000 || IsBadReadPtr(path, 32) || strncmp(path, kCarFolder, sizeof kCarFolder - 1) != 0) continue;
-            const char* name = path + sizeof kCarFolder - 1;
-            size_t length = 0;
-            while(length < sizeof id - 1 && (isalnum(static_cast<unsigned char>(name[length])) || name[length] == '_')) ++length;
-            if(length > 0 && (name[length] == 0 || name[length] == '/')) {
-                memcpy(id, name, length);
-                id[length] = 0;
-            }
-        }
-    } __except(EXCEPTION_EXECUTE_HANDLER) {
-        id[0] = 0;
-    }
+const BYTE* FirstPlayerCar(const BYTE* cars) {
+    const int count = Read<int>(cars, kCarCount);
+    if(count < 1 || count > kMostCars) return nullptr;
+    for(int i = 0; i < count; ++i)
+        if(cars[kPlayerFlags + i]) return Read<const BYTE*>(cars, kCars + i * 4);
+    return nullptr;
 }
 
 } // namespace
 
-BYTE* CameraOf(const void* view) noexcept {
+void ToWorld(const BYTE* view, const Pose& pose, float (&world)[16]) noexcept {
+    const float side = view[kViewUpright] ? -1.0f : 1.0f;
+    for(int i = 0; i < 3; ++i) {
+        world[i] = side * pose.left[i];
+        world[4 + i] = pose.up[i];
+        world[8 + i] = -pose.forward[i];
+        world[12 + i] = pose.position[i];
+    }
+    world[3] = world[7] = world[11] = 0;
+    world[15] = 1;
+}
+
+void Place(const BYTE* view, const float (&world)[16], Pose& pose) noexcept {
+    const float side = view[kViewUpright] ? -1.0f : 1.0f;
+    for(int i = 0; i < 3; ++i) {
+        pose.left[i] = side * world[i];
+        pose.up[i] = world[4 + i];
+        pose.forward[i] = -world[8 + i];
+        pose.position[i] = world[12 + i];
+    }
+}
+
+void Projection(float fov, float aspect, float nearPlane, float farPlane, float (&out)[16]) noexcept {
+    const float height = 1 / std::tan(fov * 0.5f * 3.14159265f / 180), depth = 1 / (nearPlane - farPlane);
+    memset(out, 0, sizeof out);
+    out[0] = height / aspect;
+    out[5] = height;
+    out[10] = (nearPlane + farPlane) * depth;
+    out[11] = -1;
+    out[14] = 2 * nearPlane * farPlane * depth;
+}
+
+BYTE* CameraOf(const BYTE* view) noexcept {
     const uintptr_t* vtable = ForBuild(kCameraVtable);
-    if(!view || !vtable || !*vtable) return nullptr;
+    if(!view || !vtable) return nullptr;
     __try {
-        const BYTE* plugin = *reinterpret_cast<const BYTE* const*>(static_cast<const BYTE*>(view) + kViewCameraPlugin);
-        BYTE* node = plugin ? *reinterpret_cast<BYTE* const*>(plugin + kPluginCamera) : nullptr;
-        return node && *reinterpret_cast<const uintptr_t*>(node) == *vtable ? node : nullptr;
+        BYTE* node = Read<BYTE*>(view, kViewCamera);
+        return node && Read<uintptr_t>(node, 0) == *vtable ? node : nullptr;
     } __except(EXCEPTION_EXECUTE_HANDLER) {
         return nullptr;
     }
 }
 
-void SetCarManager(BYTE* now) noexcept { manager = now; }
-BYTE* CarManager() noexcept { return manager; }
+BYTE* Held(const Plugin* plugin) noexcept {
+    if(!plugin) return nullptr;
+    const BYTE* object = reinterpret_cast<const BYTE*>(plugin->object);
+    return Read<uintptr_t>(object, 0) == plugin->vtable ? Read<BYTE*>(object, plugin->holds) : nullptr;
+}
+
+BYTE* CarManager() noexcept { return Held(ForBuild(kCarPlugin)); }
 
 bool PlayerCar(Car& car) noexcept {
     __try {
-        const BYTE* first = FirstCar();
-        if(!first) return false;
-        memcpy(car.world, first + kCarWorld, sizeof car.world);
-        memcpy(car.boxMin, first + kCarBoxMin, sizeof car.boxMin);
-        memcpy(car.boxMax, first + kCarBoxMax, sizeof car.boxMax);
+        const BYTE* cars = CarManager();
+        const BYTE* player = cars ? FirstPlayerCar(cars) : nullptr;
+        if(!player) return false;
+        memcpy(car.world, player + kCarWorld, sizeof car.world);
+        memcpy(car.boxMin, player + kCarBoxMin, sizeof car.boxMin);
+        memcpy(car.boxMax, player + kCarBoxMax, sizeof car.boxMax);
+        car.bodyShown = cars[kPlayerBodyShown] != 0;
     } __except(EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
     return matrix::Finite(car.world);
-}
-
-const char* PlayerCarId() noexcept {
-    static ULONGLONG next = 0;
-    const ULONGLONG now = GetTickCount64();
-    if(now >= next) {
-        next = now + 1000;
-        char id[16];
-        FindId(id);
-        if(strcmp(id, playerId) != 0) {
-            Log("player car: %s", id[0] ? id : "(none)");
-            strcpy_s(playerId, id);
-        }
-    }
-    return playerId;
 }
 
 } // namespace grid1vr::scene

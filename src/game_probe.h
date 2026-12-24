@@ -14,9 +14,10 @@ namespace grid1vr::probe {
 void HookDevice(IDirect3DDevice9* device) noexcept;
 void OnPresent(IDirect3DDevice9* device) noexcept; // before each real Present
 bool Tracing() noexcept;
-// The game's pixel shaders, from the module that hooks those device functions (eye_shaders.cpp).
+// The game's shaders, from the module that hooks those device functions (eye_shaders.cpp).
 void PixelShaderCreated(void* shader, const DWORD* code) noexcept;
 void PixelShaderSet(void* shader) noexcept;
+void VertexShaderCreated(void* shader, const DWORD* code) noexcept;
 // A line in the running trace, from another module's hook (nothing without a trace).
 void Note(const char* format, ...) noexcept;
 

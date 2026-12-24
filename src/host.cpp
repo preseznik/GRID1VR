@@ -7,7 +7,9 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cwchar>
+#include <cstring>
 #include <iterator>
+#include <locale.h>
 #include <mutex>
 
 namespace grid1vr {
@@ -68,15 +70,21 @@ Config LoadConfig() {
     c.cockpitStart = EnvNumber(L"GRID1VR_COCKPIT_START", 1) != 0;
     c.carLod = (std::min)(EnvNumber(L"GRID1VR_CAR_LOD", 1), 1u);
     c.cullHead = EnvNumber(L"GRID1VR_CULL_HEAD", 1) != 0;
+    c.particles = EnvNumber(L"GRID1VR_PARTICLES", 1) != 0;
+    c.leaves = EnvNumber(L"GRID1VR_LEAVES", 1) != 0;
+    c.headSound = EnvNumber(L"GRID1VR_HEAD_SOUND", 1) != 0;
     c.hideDriver = EnvNumber(L"GRID1VR_HIDE_DRIVER", 0) != 0;
     c.wheelRotation = EnvNumber(L"GRID1VR_WHEEL_ROTATION", 0);
-    if(c.wheelRotation) c.wheelRotation = (std::min)((std::max)(c.wheelRotation, 90u), 2520u);
+    if(c.wheelRotation) c.wheelRotation = std::clamp(c.wheelRotation, 20u, 2520u);
+    c.levelCamera = EnvNumber(L"GRID1VR_LEVEL_CAMERA", 1) != 0;
+    c.exposure = EnvNumber(L"GRID1VR_EXPOSURE", 1) != 0;
+    c.cockpitPanels = EnvNumber(L"GRID1VR_COCKPIT_PANELS", 1) != 0;
     c.nearCm = (std::min)(EnvNumber(L"GRID1VR_NEAR_CM", 0), 9u);
     c.shadows = (std::min)(EnvNumber(L"GRID1VR_SHADOWS", 1), 1u);
-    c.shadowsOnce = EnvNumber(L"GRID1VR_SHADOWS_ONCE", 1) != 0;
     c.fpsDisplay = EnvNumber(L"GRID1VR_FPS", 0) != 0;
     c.eyePercent = std::clamp(EnvNumber(L"GRID1VR_EYE_PERCENT", 100), 50u, 150u);
     c.fovPercent = std::clamp(EnvNumber(L"GRID1VR_FOV_PERCENT", 100), 70u, 100u);
+    c.fovFullWidth = EnvNumber(L"GRID1VR_FOV_FULL_WIDTH", 0) != 0;
     c.recenterKey = EnvNumber(L"GRID1VR_RECENTER_KEY", VK_DELETE) & 0xFF;
     c.recenterMods = EnvNumber(L"GRID1VR_RECENTER_MODS", 1) & 7;
     c.vrKey = EnvNumber(L"GRID1VR_VR_KEY", VK_F9) & 0xFF;
@@ -106,10 +114,10 @@ Config LoadConfig() {
     c.levelHorizon = EnvNumber(L"GRID1VR_LEVEL_HORIZON", 1) != 0;
     c.noPostBlur = EnvNumber(L"GRID1VR_NO_POST_BLUR", 0) != 0;
     c.noBloom = EnvNumber(L"GRID1VR_NO_BLOOM", 0) != 0;
-    c.mirror = (std::min)(EnvNumber(L"GRID1VR_MIRROR", 1), 2u);
+    c.mirror = (std::min)(EnvNumber(L"GRID1VR_MIRROR", 1), 3u);
     c.windowPresent = EnvNumber(L"GRID1VR_WINDOW_PRESENT", 1) != 0;
     c.panelKey = EnvNumber(L"GRID1VR_PANEL_KEY", VK_TAB) & 0xFF;
-    c.panelPad = EnvNumber(L"GRID1VR_PANEL_PAD", 0x0020) & 0xFFFF & ~0xF00Fu; // not the buttons the panel uses
+    c.panelPad = EnvNumber(L"GRID1VR_PANEL_PAD", 0x0080) & 0xFFFF & ~0xF00Fu; // not the buttons the panel uses
     float screen[4]{};
     if(EnvFloats(L"GRID1VR_SCREEN_CM", screen, 4) || EnvFloats(L"GRID1VR_SCREEN_CM", screen, 3) || EnvFloats(L"GRID1VR_SCREEN_CM", screen, 2)) {
         c.screenDistance = std::clamp(screen[0], 50.0f, 1000.0f) / 100;
@@ -118,11 +126,12 @@ Config LoadConfig() {
         c.screenCurve = std::clamp(screen[3], 0.0f, 100.0f) / 100;
     }
     c.screenFollow = EnvNumber(L"GRID1VR_SCREEN_FOLLOW", 0) != 0;
-    float hud[3]{};
-    if(EnvFloats(L"GRID1VR_HUD_CM", hud, 3)) {
+    float hud[4]{};
+    if(EnvFloats(L"GRID1VR_HUD_CM", hud, 4) || EnvFloats(L"GRID1VR_HUD_CM", hud, 3)) {
         c.hudDistance = std::clamp(hud[0], 30.0f, 1000.0f) / 100;
         c.hudWidth = std::clamp(hud[1], 10.0f, 1000.0f) / 100;
         c.hudDrop = -std::clamp(hud[2], -100.0f, 100.0f) / 100;
+        c.hudSide = std::clamp(hud[3], -100.0f, 100.0f) / 100;
     }
     c.hudFollow = EnvNumber(L"GRID1VR_HUD_FOLLOW", 0) != 0;
     c.fpsFixed = EnvNumber(L"GRID1VR_FPS_FIXED", 1) != 0;
@@ -130,6 +139,10 @@ Config LoadConfig() {
     c.ffbWeight = (std::min)(EnvNumber(L"GRID1VR_FFB_WEIGHT", 100), 200u);
     c.ffbEffects = (std::min)(EnvNumber(L"GRID1VR_FFB_EFFECTS", 100), 200u);
     c.rumble = (std::min)(EnvNumber(L"GRID1VR_RUMBLE", 100), 400u);
+    c.rumbleEngine = (std::min)(EnvNumber(L"GRID1VR_RUMBLE_ENGINE", 0), 100u);
+    c.rumbleBraking = (std::min)(EnvNumber(L"GRID1VR_RUMBLE_BRAKING", 0), 100u);
+    c.diagnostics = EnvNumber(L"GRID1VR_DIAGNOSTICS", 0) != 0;
+    if(GetEnvironmentVariableW(L"GRID1VR_FILES", c.files, MAX_PATH) >= MAX_PATH) c.files[0] = 0;
     const DWORD dirLength = GetEnvironmentVariableW(L"GRID1VR_LOG_DIR", c.logDir, MAX_PATH);
     if(!dirLength || dirLength >= MAX_PATH) {
         c.logDir[0] = 0;
@@ -201,14 +214,36 @@ Host LoadHost() {
 
 } // namespace
 
+#ifdef GRID1VR_TEST_HOOKS
+Config& TestConfig() noexcept { // a test changes some of it while GRID runs (test_pad.cpp)
+    static Config config = LoadConfig();
+    return config;
+}
+const Config& GetConfig() noexcept { return TestConfig(); }
+#else
 const Config& GetConfig() noexcept {
     static const Config config = LoadConfig();
     return config;
 }
+#endif
 
 const Host& GetHost() noexcept {
     static const Host host = LoadHost();
     return host;
+}
+
+bool DataFile(const wchar_t* name, wchar_t (&path)[MAX_PATH]) noexcept {
+    wchar_t folder[MAX_PATH]{};
+    const DWORD length = GetEnvironmentVariableW(L"GRID1VR_DATA_DIR", folder, MAX_PATH);
+    if(!length || length >= MAX_PATH) {
+        PWSTR local{};
+        if(FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) return false;
+        const bool ok = _snwprintf_s(folder, _TRUNCATE, L"%s\\GRID1VR", local) > 0;
+        CoTaskMemFree(local);
+        if(!ok) return false;
+    }
+    SHCreateDirectoryExW(nullptr, folder, nullptr);
+    return _snwprintf_s(path, _TRUNCATE, L"%s\\%s", folder, name) > 0;
 }
 
 Counters& GetCounters() noexcept {
@@ -223,7 +258,14 @@ void Log(const char* format, ...) noexcept {
     if(logFile == INVALID_HANDLE_VALUE) {
         wchar_t path[MAX_PATH]{};
         swprintf_s(path, L"%s\\proxy.log", config.logDir);
-        logFile = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS,
+        // GRID ends and starts itself again after some changes to its graphics options. Each copy has a
+        // log of its own: the newest is proxy.log, the ones before it proxy-1.log, proxy-2.log...
+        for(int n = 1; n < 100 && GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES; ++n) {
+            wchar_t earlier[MAX_PATH]{};
+            swprintf_s(earlier, L"%s\\proxy-%d.log", config.logDir, n);
+            if(MoveFileExW(path, earlier, 0) || (GetLastError() != ERROR_ALREADY_EXISTS && GetLastError() != ERROR_FILE_EXISTS)) break;
+        }
+        logFile = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS,
                               FILE_ATTRIBUTE_NORMAL, nullptr);
         QueryPerformanceFrequency(&logFrequency);
         QueryPerformanceCounter(&logStart);
@@ -233,11 +275,16 @@ void Log(const char* format, ...) noexcept {
     LARGE_INTEGER now{}; QueryPerformanceCounter(&now);
     const double seconds = double(now.QuadPart - logStart.QuadPart) / double(logFrequency.QuadPart);
     int length = sprintf_s(line, "%9.3f [%5lu] ", seconds, GetCurrentThreadId());
+    // A folder's name can have any letters: they are written as UTF-8, which the launcher reads the log as.
+    static const _locale_t utf8 = _create_locale(LC_CTYPE, ".UTF-8");
+    char* const text = line + length;
+    const size_t room = sizeof line - length - 2;
     va_list args;
     va_start(args, format);
-    const int body = vsnprintf(line + length, sizeof line - length - 2, format, args);
+    _vsnprintf_s_l(text, room, _TRUNCATE, format, utf8, args); // a line that is too long is cut
     va_end(args);
-    length = body < 0 ? int(sizeof line - 3) : (std::min)(length + body, int(sizeof line - 3));
+    if(!*text) strncpy_s(text, room, format, _TRUNCATE); // a letter that cannot be written
+    length += int(strlen(text));
     line[length++] = '\r';
     line[length++] = '\n';
     DWORD written = 0;

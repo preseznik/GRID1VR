@@ -1,8 +1,8 @@
 #pragma once
 #include <string>
 
-// Game files read from a changed copy: the game folder is never written. GRID opens the copy in the
-// file's place. A copy has the file's size, because GRID asks for that before it opens a file.
+// Game files read from a changed copy: the game folder is never written. GRID finds and opens the copy
+// in the file's place.
 namespace grid1vr::game_files {
 
 // A copy of <game folder>\name in the log folder, its text edited by change() (false: not the text it
@@ -14,5 +14,12 @@ std::wstring Changed(const wchar_t* name, bool (*change)(std::string& text)) noe
 bool Fit(std::string& text, size_t size) noexcept;
 // From now on GRID reads `copy` for <game folder>\name.
 bool Serve(const wchar_t* name, const std::wstring& copy) noexcept;
+// The files in this folder and below it for GRID's own of the same names, and for files GRID does not
+// have (GRID1VR_FILES: the launcher's controls).
+void ServeFolder(const wchar_t* folder) noexcept;
+#ifdef GRID1VR_TEST_HOOKS
+// GRID1VR_FILE_TRACE=1: what GRID looks for, reads and writes, in <log folder>\files.txt. From DllMain.
+void Trace() noexcept;
+#endif
 
 } // namespace grid1vr::game_files

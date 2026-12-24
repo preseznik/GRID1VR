@@ -11,12 +11,15 @@ internal class LauncherWork
     public virtual GameCheck Check(string? game) => LauncherState.Check(game);
     public virtual List<string> Installs() => GameInstall.DetectAll();
     public virtual void Save(LauncherSettings settings) => settings.Save();
+    public virtual RaceDay Races(string game) => RaceDay.For(game);
     public virtual bool MergePanel(LauncherSettings settings) => settings.MergePanel();
     public virtual string RuntimeProblem(string runtime) => OpenXrRuntimes.Problem(runtime) ?? "";
     // folder: the running session's; null for the newest one that measured something.
     public virtual VrReport? Report(string? folder) => LauncherState.LastVr(folder);
     public virtual (int Width, int Height)? HeadsetSize() => LauncherState.HeadsetSize();
     public virtual string? VrFolder(string game) => GameSession.VrFolder(game);
+    // Null while the session that writes its logs there has VR, else why not.
+    public virtual string? VrEnded(string folder, string runtime) => GameSession.VrEnded(folder, runtime);
     public virtual Task<SessionResult> Run(SessionRequest request, IProgress<SessionProgress> progress, CancellationToken cancel) =>
         Task.Run(() => GameSession.RunAsync(request, progress, cancel), CancellationToken.None);
     public virtual bool Request(string game, string what) => GameSession.Request(game, what);
@@ -24,6 +27,9 @@ internal class LauncherWork
     public virtual string Restore(string game) => LauncherState.Restore(game);
     public virtual Task<AppRelease?> NewRelease(HttpClient http, bool experimental, CancellationToken cancel) => new Updates(http).Check(experimental, cancel);
     public virtual List<(string Name, uint Buttons)> Joysticks() => GRID1VR.Joysticks.Read();
+    // window: one of the launcher's own.
+    public virtual IControllers Controllers(nint window) => new Controllers(window);
+    public virtual IReadOnlyCollection<string> KnownToGrid(string game) => DrivingControls.KnownToGrid(game);
     public virtual List<(string Size, List<int> Rates)> Modes() => MonitorVideo.Modes();
     public virtual string Describe(string runtime) => OpenXrRuntimes.Describe(runtime);
     public virtual List<VrApiLayer> Layers() => VrApiLayers.Installed32();
@@ -31,7 +37,7 @@ internal class LauncherWork
     public virtual Cleanup.Result Clean(IReadOnlyList<CleanupItem> items, string game) => Cleanup.Run(items, game);
 
     // Errors the player is told about; anything else is a bug and goes to the log.
-    public static bool Expected(Exception error) => error is IOException or UnauthorizedAccessException or Win32Exception or JsonException or InvalidOperationException or HttpRequestException;
+    public static bool Expected(Exception error) => error is IOException or InvalidDataException or UnauthorizedAccessException or Win32Exception or JsonException or InvalidOperationException or HttpRequestException;
 }
 
 // A session from Launch until its files are back: the step it is at and how long it has taken.

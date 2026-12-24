@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -72,9 +73,11 @@ internal sealed class HardwareSettings
     public void Save()
     {
         if (text == original) return;
-        var temporary = path + ".grid1vr-tmp";
-        File.WriteAllText(temporary, text, encoding);
-        File.Move(temporary, path, true);
+        try { SessionJournal.WriteAtomically(path, [.. encoding.GetPreamble(), .. encoding.GetBytes(text)]); }
+        catch (UnauthorizedAccessException)
+        {
+            throw new IOException($"Windows does not let GRID 1 VR change GRID's settings file, {path}. Controlled folder access or the file's permissions stop it: allow GRID1VR.exe there, then try again.");
+        }
     }
 
     private static (string Element, string Attribute) Split(string key)
@@ -82,6 +85,10 @@ internal sealed class HardwareSettings
         var at = key.IndexOf('@');
         return at > 0 ? (key[..at], key[(at + 1)..]) : throw new ArgumentException($"\"{key}\" is not element@attribute.");
     }
+
+    // Whether two values mean the same: GRID may write a number in another way than it was given.
+    internal static bool Same(string a, string b) => a.Equals(b, StringComparison.OrdinalIgnoreCase) ||
+        double.TryParse(a, NumberStyles.Float, CultureInfo.InvariantCulture, out var one) && double.TryParse(b, NumberStyles.Float, CultureInfo.InvariantCulture, out var other) && Math.Abs(one - other) < 0.0001;
 
     // The current values of these keys that the file has.
     public Dictionary<string, string> Read(IEnumerable<string> keys) =>

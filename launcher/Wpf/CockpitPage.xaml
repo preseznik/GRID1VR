@@ -13,7 +13,7 @@
       <StackPanel x:Name="Seats" Margin="0,12,0,0"/>
     </StackPanel></g:Section>
     <g:Section x:Name="WheelSection" Header="Steering wheel"><StackPanel>
-      <g:Option x:Name="WheelFollows" Content="Turns as far as your own wheel" Note="Degree for degree, so what you see is what your hands do. Off: as GRID turns it."/>
+      <g:Option x:Name="WheelFollows" Content="Turns as far as your own wheel" Note="Degree for degree, so what you see is what your hands do. Off, or with a controller: as GRID turns it."/>
       <TextBlock Style="{DynamicResource Field}" Margin="28,6,0,6" Text="Your wheel's rotation, lock to lock"/>
       <ComboBox x:Name="WheelRotation" Margin="28,0,0,0" Width="150" HorizontalAlignment="Left" AutomationProperties.Name="Your wheel's rotation, lock to lock"/>
       <TextBlock x:Name="WheelText" Style="{DynamicResource Hint}" Margin="28,12,0,0"/>
@@ -23,6 +23,7 @@
         <g:SliderField x:Name="HudDistance" Label="Distance" Minimum="30" Maximum="1000" Step="5" Suffix=" cm"/>
         <g:SliderField x:Name="HudWidth" Label="Width" Minimum="10" Maximum="1000" Step="5" Suffix=" cm"/>
         <g:SliderField x:Name="HudHeight" Label="Height from your eyes" Minimum="-100" Maximum="100" Step="1" Suffix=" cm" Signed="True"/>
+        <g:SliderField x:Name="HudSide" Label="Left or right" Minimum="-100" Maximum="100" Step="1" Suffix=" cm" Signed="True"/>
       </g:Columns>
       <g:Option x:Name="HudFollow" Margin="0,16,0,10" Content="Follows your view" Note="It stays in front of your eyes wherever you look. Off: it has its place in the cockpit."/>
       <Button x:Name="HudReset" Style="{DynamicResource Link}" Content="Back to its usual place" Click="HudResetClick"/>
@@ -32,6 +33,7 @@
         <g:Option x:Name="HudMap" Content="Track map"/>
         <g:Option x:Name="HudPosition" Content="Race position"/>
         <g:Option x:Name="HudLaps" Content="Laps and lap times"/>
+        <g:Option x:Name="HudNames" Content="Names over the cars near you" Note="In your career and online. GRID has none in Race Day."/>
       </g:Columns>
     </StackPanel></g:Section>
     <g:Section x:Name="ScreenSection" Header="Menu screen"><StackPanel>
@@ -44,6 +46,9 @@
       </g:Columns>
       <g:Option x:Name="ScreenFollow" Margin="0,16,0,10" Content="Comes along when you turn away" Note="After you look more than 30 degrees away it turns to where you look."/>
       <Button x:Name="ScreenReset" Style="{DynamicResource Link}" Content="Back to its usual place" Click="ScreenResetClick"/>
+    </StackPanel></g:Section>
+    <g:Section x:Name="SoundSection" Header="Sound"><StackPanel>
+      <g:Option x:Name="HeadSound" Content="Sounds stay in place" Note="When you turn your head, a car beside you is still heard from where it is. With loudspeakers in the room, turn this off: they stay in place by themselves." Margin="0"/>
     </StackPanel></g:Section>
     <g:Section x:Name="RateSection" Header="Frame rate display" Advanced="True"><StackPanel>
       <g:Option x:Name="FpsDisplay" Content="Show it from the start"/>

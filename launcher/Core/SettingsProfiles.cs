@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 
 namespace GRID1VR;
@@ -25,8 +26,7 @@ internal static class SettingsProfiles
     {
         var profile = new LauncherSettings();
         profile.CopyVrSettings(settings);
-        Directory.CreateDirectory(Folder);
-        File.WriteAllText(PathOf(name), Serialize(profile));
+        SessionJournal.WriteAtomically(PathOf(name), Encoding.UTF8.GetBytes(Serialize(profile)));
     }
 
     // The profile's VR settings; throws InvalidDataException for a file that is not a profile.
@@ -37,7 +37,7 @@ internal static class SettingsProfiles
         if (info.Length > 256 * 1024) throw new InvalidDataException("That file is too large for a GRID 1 VR settings profile.");
         try
         {
-            var read = JsonSerializer.Deserialize<LauncherSettings>(File.ReadAllText(file)) ?? throw new InvalidDataException("The file is empty.");
+            var read = JsonSerializer.Deserialize<LauncherSettings>(File.ReadAllText(file), AppData.Strict) ?? throw new InvalidDataException("The file is empty.");
             var profile = new LauncherSettings();
             profile.CopyVrSettings(read);
             return profile;
@@ -49,15 +49,22 @@ internal static class SettingsProfiles
 
     public static void Delete(string name) => File.Delete(PathOf(name));
 
-    // A profile file from anywhere, saved under its file name (or the name given); returns the name.
-    public static string Import(string file, string? name = null)
+    // A profile file from anywhere, saved under its file name, or that and a number when there is another profile
+    // of that name; returns the name.
+    public static string Import(string file)
     {
         var profile = Read(file);
-        name ??= Path.GetFileNameWithoutExtension(file).Trim();
+        var name = Path.GetFileNameWithoutExtension(file).Trim();
         if (name.Length > MaxName) name = name[..MaxName].Trim();
         if (!ValidName(name)) name = "Imported";
-        Save(name, profile);
-        return name;
+        var free = name;
+        for (var i = 2; Names().Contains(free, StringComparer.OrdinalIgnoreCase); ++i)
+        {
+            if (File.ReadAllText(PathOf(free)) == Serialize(profile)) return free; // the same one
+            free = name[..Math.Min(name.Length, MaxName - $" ({i})".Length)].TrimEnd() + $" ({i})";
+        }
+        Save(free, profile);
+        return free;
     }
 
     public static void Export(string name, string file) => File.WriteAllText(file, Serialize(Load(name)));

@@ -1,13 +1,15 @@
 #include "common.h"
+#include "memory_watch.h"
 #include <MinHook.h>
 #include <dbghelp.h>
+#include <atomic>
 #include <cstdio>
 #include <cwchar>
 
 // When GRID crashes (an exception nothing handled: the top-level exception filter), the session's
 // log folder gets the crash in proxy.log (code, faulting module and offset, the registers, grid.exe
-// return addresses on the stack) and a minidump, GRID-<pid>.dmp: the threads' stacks and the
-// game's data segments, a few MB (GRID1VR_FULL_DUMP=1: all memory, for the hardest cases). The
+// return addresses on the stack) and a minidump, GRID-<pid>.dmp: the threads' stacks, the game's
+// data and ours, some 4 MB (GRID1VR_FULL_DUMP=1: all memory, for the hardest cases). The
 // launcher tells the player where it is. Our filter stays first: SetUnhandledExceptionFilter calls
 // the game makes later (its CRT) are kept and called after ours, so Windows Error Reporting still
 // runs as before.
@@ -42,6 +44,59 @@ void Where(const void* address, char (&out)[MAX_PATH + 16]) {
     }
 }
 
+// How far the list of the memory left out has got.
+struct LeftOut {
+    bool game = false;
+    const BYTE* next = nullptr;
+};
+
+// What goes into a small dump. Data only of GRID and of this renderer: the graphics driver's alone is 15 MB.
+// And not the code around where each thread stands and where it crashed, as Windows has it: GRID's is encrypted
+// on disk, and does not belong into a file that players pass on. Nor does code that belongs to no file, such as
+// what Steam's wrapper around GRID puts into memory.
+BOOL CALLBACK Choose(void* parameter, PMINIDUMP_CALLBACK_INPUT input, PMINIDUMP_CALLBACK_OUTPUT output) {
+    if(!input || !output) return FALSE;
+    switch(input->CallbackType) {
+    case ModuleCallback: {
+        HMODULE own{};
+        GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCSTR>(&Choose), &own);
+        const auto base = uintptr_t(input->Module.BaseOfImage);
+        if(base != uintptr_t(GetModuleHandleW(nullptr)) && base != uintptr_t(own)) output->ModuleWriteFlags &= ~ULONG(ModuleWriteDataSeg);
+        return TRUE;
+    }
+    case ThreadCallback:
+    case ThreadExCallback:
+        output->ThreadWriteFlags &= ~ULONG(ThreadWriteInstructionWindow);
+        return TRUE;
+    case RemoveMemoryCallback: { // asked until there is no more to leave out
+        LeftOut& leftOut = *static_cast<LeftOut*>(parameter);
+        const Host& host = GetHost();
+        if(!leftOut.game && host.textEnd > host.textBegin) {
+            leftOut.game = true;
+            output->MemoryBase = host.textBegin;
+            output->MemorySize = ULONG(host.textEnd - host.textBegin);
+            return TRUE;
+        }
+        constexpr DWORD kCode = PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+        for(MEMORY_BASIC_INFORMATION m; VirtualQuery(leftOut.next, &m, sizeof m);) {
+            const auto begin = static_cast<const BYTE*>(m.BaseAddress);
+            if(uintptr_t(begin) + m.RegionSize <= uintptr_t(leftOut.next)) break; // the end of the address space
+            leftOut.next = begin + m.RegionSize;
+            if(m.State != MEM_COMMIT || m.Type == MEM_IMAGE || !(m.Protect & kCode)) continue;
+            output->MemoryBase = uintptr_t(begin);
+            output->MemorySize = ULONG(m.RegionSize);
+            return TRUE;
+        }
+        return FALSE;
+    }
+    case IncludeModuleCallback:
+    case IncludeThreadCallback:
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+
 void WriteDump(const CrashWork& work) {
     const Config& config = GetConfig();
     if(!writeDump || !config.logDir[0]) {
@@ -62,7 +117,9 @@ void WriteDump(const CrashWork& work) {
                   : MiniDumpWithDataSegs | MiniDumpWithIndirectlyReferencedMemory) |
         MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules);
     const ULONGLONG started = GetTickCount64();
-    const BOOL ok = writeDump(GetCurrentProcess(), GetCurrentProcessId(), file, type, &exception, nullptr, nullptr);
+    LeftOut leftOut;
+    MINIDUMP_CALLBACK_INFORMATION choose{&Choose, &leftOut};
+    const BOOL ok = writeDump(GetCurrentProcess(), GetCurrentProcessId(), file, type, &exception, nullptr, fullDump ? nullptr : &choose);
     const DWORD error = ok ? 0 : GetLastError();
     LARGE_INTEGER size{};
     GetFileSizeEx(file, &size);
@@ -104,6 +161,8 @@ DWORD WINAPI CrashThread(void* parameter) {
         }
         Log("  grid.exe return addresses on the stack:%s", found ? text : " none");
     }
+    memory_watch::Note("as GRID crashed");
+    LogFlush();
     WriteDump(work);
     LogFlush();
     return 0;
@@ -155,17 +214,40 @@ void Install() noexcept {
 }
 
 #ifdef GRID1VR_TEST_HOOKS
-// Dev tests only (GRID1VR_CRASH_TEST=N): N presents after the first, an access violation on the
-// render thread, to check the crash log, the dump and the launcher's message.
+// Dev tests only: an access violation on the render thread, to check the crash log, the dump and the
+// launcher's message, N presents after the first (GRID1VR_CRASH_TEST=N) or from now on (the test pad's
+// 'option crash N'). -N: in GRID's own code, as when GRID itself crashes.
+std::atomic<int> crashIn{0};
+void TestIn(int presents) noexcept { crashIn = presents; }
+__declspec(naked) void __fastcall ReadsFrom(const void*, const void*) { // (the instruction, the address)
+    __asm {
+        mov eax, edx
+        jmp ecx
+    }
+}
+void CrashInGame() {
+    constexpr BYTE kRead[] = {0x8B, 0x00}; // mov eax, [eax]
+    const Host& host = GetHost();
+    for(auto* at = reinterpret_cast<const BYTE*>(host.textBegin); at + 2 < reinterpret_cast<const BYTE*>(host.textEnd); ++at)
+        if(!memcmp(at, kRead, sizeof kRead)) {
+            Log("crash test: reading from address 0x10 at %p, in the game's own code", at);
+            LogFlush();
+            ReadsFrom(at, reinterpret_cast<const void*>(uintptr_t(0x10)));
+        }
+}
 void TestTick() noexcept {
-    static unsigned presents = 0, at = 0;
     static bool read = false;
     if(!read) {
         read = true;
         wchar_t value[12]{};
-        if(GetEnvironmentVariableW(L"GRID1VR_CRASH_TEST", value, 12)) at = unsigned(_wtoi(value));
+        if(GetEnvironmentVariableW(L"GRID1VR_CRASH_TEST", value, 12)) crashIn = _wtoi(value);
     }
-    if(!at || ++presents != at) return;
+    if(!crashIn) return;
+    if(crashIn < 0) {
+        if(!++crashIn) CrashInGame();
+        return;
+    }
+    if(--crashIn) return;
     Log("crash test: writing to address 0x10 now");
     LogFlush();
     *reinterpret_cast<volatile int*>(uintptr_t(0x10)) = 1;

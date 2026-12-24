@@ -1,55 +1,91 @@
 #include "device_buttons.h"
 #include "common.h"
 #include <mmsystem.h>
+#include <atomic>
 #include <cwchar>
 
 namespace grid1vr::device_buttons {
 namespace {
 
-// The joystick id whose product name is name, or ~0u.
-UINT Find(const wchar_t* name) {
+// The joysticks of this product name, a bit for each. Windows gives most of them the same one ("Microsoft
+// PC-joystick driver"), so a wheel's pedals or another controller may have it too: the button of any counts.
+unsigned Find(const wchar_t* name) {
+    unsigned found = 0;
     const UINT count = joyGetNumDevs();
     for(UINT id = 0; id < count && id < 16; ++id) {
         JOYCAPSW caps{};
         JOYINFOEX info{sizeof info, JOY_RETURNBUTTONS};
         if(joyGetDevCapsW(id, &caps, sizeof caps) == JOYERR_NOERROR && joyGetPosEx(id, &info) == JOYERR_NOERROR &&
            _wcsicmp(caps.szPname, name) == 0)
-            return id;
+            found |= 1u << id;
     }
-    return ~0u;
+    return found;
 }
 
 struct Binding {
     const char* what;
-    UINT deviceId = ~0u;     // the joystick id the configured name was found at
-    ULONGLONG nextSearch = 0; // when to look for the device again
+    std::atomic<bool> held{false};
+    unsigned devices = 0;     // those of the configured name
+    ULONGLONG nextSearch = 0; // when to look for them again
     bool told = false;
 
-    bool Held(const wchar_t* device, unsigned button) {
-        if(!button || !device[0]) return false;
+    void Read(const wchar_t* device, unsigned button) {
+        if(!button || !device[0]) return;
         const ULONGLONG now = GetTickCount64();
-        if(deviceId == ~0u) {
-            if(now < nextSearch) return false;
-            nextSearch = now + 2000;
-            deviceId = Find(device);
-            if(!told || deviceId != ~0u) {
-                Log("%s: %ls button %u %s", what, device, button, deviceId == ~0u ? "(device not found; looking again every 2 s)" : "found");
-                told = true;
-            }
-            if(deviceId == ~0u) return false;
+        if(!devices && now >= nextSearch) {
+            nextSearch = now + 5000;
+            devices = Find(device);
+            if(!told || devices)
+                Log("%s: %ls button %u %s", what, device, button, !devices ? "(device not found; looking again every 5 s)" : devices & (devices - 1) ? "found, on several devices of that name" : "found");
+            told = true;
         }
-        JOYINFOEX info{sizeof info, JOY_RETURNBUTTONS};
-        if(joyGetPosEx(deviceId, &info) != JOYERR_NOERROR) {
-            deviceId = ~0u; // unplugged: find it again
-            return false;
+        DWORD buttons = 0;
+        for(UINT id = 0; id < 16; ++id) {
+            JOYINFOEX info{sizeof info, JOY_RETURNBUTTONS};
+            if(!(devices & 1u << id)) continue;
+            if(joyGetPosEx(id, &info) == JOYERR_NOERROR) buttons |= info.dwButtons;
+            else devices = 0; // one is unplugged: find them again
         }
-        return (info.dwButtons & (1u << (button - 1))) != 0;
+        held = (buttons & (1u << (button - 1))) != 0;
     }
 };
 Binding recenter{"recentre button"}, vr{"3D / flat button"};
+HANDLE stop{}, reader{};
+
+// A thread of its own, not the one that draws: as long as a device is not plugged in, Windows takes some 45 ms to
+// look through its joysticks, four pictures long.
+DWORD WINAPI Read(void*) {
+    const Config& config = GetConfig();
+    do {
+        recenter.Read(config.recenterDevice, config.recenterButton);
+        vr.Read(config.vrDevice, config.vrButton);
+    } while(WaitForSingleObject(stop, recenter.devices || vr.devices ? 10 : 500) == WAIT_TIMEOUT);
+    return 0;
+}
+
+void Start() {
+    static const bool started = [] {
+        const Config& config = GetConfig();
+        if(!(config.recenterButton && config.recenterDevice[0]) && !(config.vrButton && config.vrDevice[0])) return false;
+        stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        reader = stop ? CreateThread(nullptr, 256 * 1024, &Read, nullptr, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr) : nullptr;
+        return reader != nullptr;
+    }();
+    (void)started;
+}
+
+bool Held(const Binding& binding) {
+    Start();
+    return binding.held;
+}
 } // namespace
 
-bool RecenterHeld() noexcept { return recenter.Held(GetConfig().recenterDevice, GetConfig().recenterButton); }
-bool VrHeld() noexcept { return vr.Held(GetConfig().vrDevice, GetConfig().vrButton); }
+bool RecenterHeld() noexcept { return Held(recenter); }
+bool VrHeld() noexcept { return Held(vr); }
+void Stop() noexcept {
+    if(!reader) return;
+    SetEvent(stop);
+    WaitForSingleObject(reader, 500);
+}
 
 } // namespace grid1vr::device_buttons

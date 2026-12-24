@@ -30,12 +30,13 @@
       </ItemsControl>
       <Grid x:Name="Facts" Margin="0,16,0,0">
         <Grid.ColumnDefinitions><ColumnDefinition Width="92"/><ColumnDefinition/></Grid.ColumnDefinitions>
-        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <Border Grid.ColumnSpan="2" Height="1" Background="{DynamicResource Line}" Margin="0,0,0,14"/>
         <StackPanel Grid.Row="1" Grid.ColumnSpan="2" Margin="0,0,0,14"><TextBlock Style="{DynamicResource Label}" Text="Headset software" Margin="0,0,0,6"/><ComboBox x:Name="Runtime" AutomationProperties.Name="Headset software (OpenXR runtime)" SelectionChanged="RuntimeChanged"/><TextBlock x:Name="RuntimeProblem" Style="{DynamicResource Hint}" Foreground="{DynamicResource Accent}" Margin="0,6,0,0"/></StackPanel>
-        <TextBlock Grid.Row="2" Style="{DynamicResource Label}" Text="Per eye" Margin="0,2,0,0"/><TextBlock x:Name="EyeText" Grid.Row="2" Grid.Column="1" Style="{DynamicResource Text}" Margin="0,0,0,8"/>
-        <TextBlock Grid.Row="3" Style="{DynamicResource Label}" Text="Quality" Margin="0,2,0,0"/><TextBlock x:Name="QualityText" Grid.Row="3" Grid.Column="1" Style="{DynamicResource Text}" Margin="0,0,0,8"/>
-        <TextBlock Grid.Row="4" Style="{DynamicResource Label}" Text="Recentre" Margin="0,2,0,0"/><TextBlock x:Name="RecentreText" Grid.Row="4" Grid.Column="1" Style="{DynamicResource Text}"/>
+        <TextBlock x:Name="RaceLabel" Grid.Row="2" Style="{DynamicResource Label}" Text="Starts with" Margin="0,2,0,0"/><TextBlock x:Name="RaceText" Grid.Row="2" Grid.Column="1" Style="{DynamicResource Text}" Margin="0,0,0,8"/>
+        <TextBlock Grid.Row="3" Style="{DynamicResource Label}" Text="Per eye" Margin="0,2,0,0"/><TextBlock x:Name="EyeText" Grid.Row="3" Grid.Column="1" Style="{DynamicResource Text}" Margin="0,0,0,8"/>
+        <TextBlock Grid.Row="4" Style="{DynamicResource Label}" Text="Quality" Margin="0,2,0,0"/><TextBlock x:Name="QualityText" Grid.Row="4" Grid.Column="1" Style="{DynamicResource Text}" Margin="0,0,0,8"/>
+        <TextBlock Grid.Row="5" Style="{DynamicResource Label}" Text="Recentre" Margin="0,2,0,0"/><TextBlock x:Name="RecentreText" Grid.Row="5" Grid.Column="1" Style="{DynamicResource Text}"/>
       </Grid>
     </StackPanel></ScrollViewer>
   </DockPanel>

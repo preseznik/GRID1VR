@@ -265,10 +265,7 @@ HRESULT STDMETHODCALLTYPE HookStretch(IDirect3DDevice9* device, IDirect3DSurface
 }
 HRESULT STDMETHODCALLTYPE HookCreateVs(IDirect3DDevice9* device, const DWORD* code, void** out) {
     const HRESULT hr = realCreateVs(device, code, out);
-    if(SUCCEEDED(hr) && out && code) {
-        std::lock_guard guard(lock);
-        shaders[*out] = Describe(code, "vs");
-    }
+    if(SUCCEEDED(hr) && out && code) VertexShaderCreated(*out, code);
     return hr;
 }
 HRESULT STDMETHODCALLTYPE HookCreatePs(IDirect3DDevice9* device, const DWORD* code, void** out) {
@@ -377,6 +374,12 @@ void PixelShaderSet(void* shader) noexcept {
     if(!own) pixelShader = shader;
 }
 
+void VertexShaderCreated(void* shader, const DWORD* code) noexcept {
+    if(!GetConfig().probe) return;
+    std::lock_guard guard(lock);
+    shaders[shader] = Describe(code, "vs");
+}
+
 void Note(const char* format, ...) noexcept {
     if(!tracing) return;
     std::lock_guard guard(lock);
@@ -415,6 +418,7 @@ void HookDevice(IDirect3DDevice9* device) noexcept {
     unsigned on = 0;
     for(auto& h : hooks) {
         if(eye_shaders::Hooked() && (h.slot == grid1vr_slot_dev_CreatePixelShader || h.slot == grid1vr_slot_dev_SetPixelShader)) continue; // it tells of them
+        if(eye_shaders::HookedVertex() && h.slot == grid1vr_slot_dev_CreateVertexShader) continue;
         void* target = Slot<void*>(device, h.slot);
         MH_STATUS status = MH_CreateHook(target, h.detour, h.original);
         if(status == MH_OK) status = MH_EnableHook(target);

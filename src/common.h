@@ -23,24 +23,29 @@ struct Config {
     bool stereoOutside{};
     bool steadyCockpit{true}; // GRID1VR_STEADY_COCKPIT=0: the game's head and body movement in the cockpit stays
     bool cockpitStart{true};  // GRID1VR_COCKPIT_START=0: races start in the game's saved view, not the cockpit view
-    // GRID1VR_SHADOWS: 1 (default) fits the sun's shadow maps once per frame to the game's own
-    // camera, widened to both eyes' field of view, so they hold still when the head moves;
-    // 0 lets each eye fit them to its head-tracked view.
+    // GRID1VR_SHADOWS: 1 (default) fits the sun's shadow maps to the game's own camera, widened to both
+    // eyes' field of view, so they hold still when the head moves; 0 leaves them to the game.
     unsigned shadows{1};
-    bool shadowsOnce{true};   // GRID1VR_SHADOWS_ONCE=0: each eye draws the shadow maps again
     bool fpsDisplay{};        // GRID1VR_FPS=1: frame rate display in the headset from the start (its key toggles it)
     // GRID1VR_CAR_LOD: 1 (default) picks the cars' level of detail by distance alone in VR; 0 keeps
     // the game's choice, which drops cars outside its own (forward) view to the lowest detail.
     unsigned carLod{1};
-    // GRID1VR_CULL_HEAD: 1 (default) trackside objects are chosen for where the head looks in VR,
-    // not the game's forward view; 0 the game's.
+    // GRID1VR_CULL_HEAD: 1 (default) what a frame shows is chosen for where the head looks in VR, not
+    // for the game's forward view; 0 the game's.
     bool cullHead{true};
+    bool particles{true};     // GRID1VR_PARTICLES=0: smoke, dust and sparks are placed for the game's forward view, not for your head
+    bool leaves{true};        // GRID1VR_LEAVES=0: the leaves of trees and the plants turn with your head, as GRID turns them with its camera
+    bool headSound{true};     // GRID1VR_HEAD_SOUND=0: GRID's sounds turn with your head, as for loudspeakers in the room
     bool hideDriver{};        // GRID1VR_HIDE_DRIVER=1: the player's own body is not drawn while the race is in stereo
-    unsigned wheelRotation{}; // GRID1VR_WHEEL_ROTATION (90..2520): the cockpit's steering wheel turns as the player's own of this rotation; 0 the game's
+    unsigned wheelRotation{}; // GRID1VR_WHEEL_ROTATION (20..2520): how far the player's own wheel turns from one end to the other, in degrees; the cockpit's turns with it; 0 the game's
+    bool levelCamera{true};   // GRID1VR_LEVEL_CAMERA=0: the cockpit's camera looks down as GRID's does, 3 to 10 degrees
+    bool exposure{true};      // GRID1VR_EXPOSURE=0: the brightness goes by all an eye sees, not by what GRID's own camera shows
+    bool cockpitPanels{true}; // GRID1VR_COCKPIT_PANELS=0: a car interior's panels that are made to be seen from outside only stay open
     unsigned nearCm{};        // GRID1VR_NEAR_CM (1..9): the car interior's near plane in VR; 0 the game's
     bool probe{};             // GRID1VR_PROBE=1, test builds only: log the game's render targets, cameras and passes
     unsigned eyePercent{100}; // GRID1VR_EYE_PERCENT (50..150): eye images at this share of the runtime's size
     unsigned fovPercent{100}; // GRID1VR_FOV_PERCENT (70..100): field of view drawn, as a share of each view's tangents
+    bool fovFullWidth{};      // GRID1VR_FOV_FULL_WIDTH=1: that share only up and down
     unsigned recenterKey{};   // GRID1VR_RECENTER_KEY: virtual-key code that recentres (default VK_DELETE, 0 none)
     unsigned recenterMods{1}; // GRID1VR_RECENTER_MODS: modifiers held with it, exactly: Ctrl 1, Alt 2, Shift 4
     unsigned vrKey{};         // GRID1VR_VR_KEY: virtual-key code that switches the race between 3D and the flat screen (default F9, 0 none)
@@ -56,24 +61,28 @@ struct Config {
     unsigned vrButton{};
     bool levelHorizon{true};  // GRID1VR_LEVEL_HORIZON=0: recentring also takes the head's pitch and roll
     bool noBloom{};           // GRID1VR_NO_BLOOM=1: VR without the game's bloom
-    bool noPostBlur{};        // GRID1VR_NO_POST_BLUR=1: VR without the game's depth of field and motion blur
-    unsigned mirror{1};       // GRID1VR_MIRROR: the game window in 3D shows 0 the last eye drawn (right), 1 the left eye, 2 both
+    bool noPostBlur{};        // GRID1VR_NO_POST_BLUR=1: VR without the game's motion blur
+    unsigned mirror{1};       // GRID1VR_MIRROR: the game window in 3D shows 0 the right eye, 1 the left eye, 2 both, 3 nothing
     bool windowPresent{true}; // GRID1VR_WINDOW_PRESENT=0: the game's own Present to its window (black on D3D9On12)
     unsigned panelKey{VK_TAB}; // GRID1VR_PANEL_KEY: virtual-key code that opens the settings panel (0 none)
-    unsigned panelPad{0x0020}; // GRID1VR_PANEL_PAD: Xbox controller button(s) (XINPUT_GAMEPAD_* mask) that open it (0 none; Back)
+    unsigned panelPad{0x0080}; // GRID1VR_PANEL_PAD: Xbox controller button(s) (XINPUT_GAMEPAD_* mask) that open it (0 none; the right stick pressed)
     float screenDistance{2.2f}, screenWidth{2.8f}; // GRID1VR_SCREEN_CM=distance,width[,height[,curve %]] (virtual screen, centimetres)
     float screenHeight{}, screenCurve{}; // height above eye level (m); curve 0 flat .. 1 (centred on you)
     bool screenFollow{};      // GRID1VR_SCREEN_FOLLOW: the menu screen turns after you when you look well away from it
     // GRID1VR_HUD_CM=distance,width,drop: the race HUD's panel in the cockpit, ahead of the recentred
     // eyepoint (drop: how far below eye level its centre is). hudDrop here is the height of its
     // centre (negative: below eye level). The settings panel changes all three live.
-    float hudDistance{2.0f}, hudWidth{2.0f}, hudDrop{-0.10f};
+    float hudDistance{2.0f}, hudWidth{2.0f}, hudDrop{-0.10f}, hudSide{};
     bool hudFollow{};         // GRID1VR_HUD_FOLLOW=1: the race HUD follows your view (else fixed in the cockpit)
     bool fpsFixed{true};      // GRID1VR_FPS_FIXED=0: the frame rate display follows your view (else fixed in place)
     char hudHide[160]{};      // GRID1VR_HUD_HIDE: the race HUD's parts left out, comma separated (hud_parts.cpp)
     unsigned ffbWeight{100};  // GRID1VR_FFB_WEIGHT (0..200): a wheel's steering forces and friction, percent of the game's own (ffb_scale.cpp)
     unsigned ffbEffects{100}; // GRID1VR_FFB_EFFECTS (0..200): a wheel's bumps, surfaces and impacts
     unsigned rumble{100};     // GRID1VR_RUMBLE (0..400): a controller's rumble (pad_rumble.cpp)
+    unsigned rumbleEngine{};  // GRID1VR_RUMBLE_ENGINE (0..100): rumble from the engine on top of GRID's own
+    unsigned rumbleBraking{}; // GRID1VR_RUMBLE_BRAKING (0..100): and from the brakes
+    bool diagnostics{};       // GRID1VR_DIAGNOSTICS=1: more in the log (diagnostics.cpp); nothing else asks for it
+    wchar_t files[MAX_PATH]{}; // GRID1VR_FILES: a folder with files GRID reads in the place of its own (game_files.cpp)
     wchar_t logDir[MAX_PATH]{}; // GRID1VR_LOG_DIR, else %LOCALAPPDATA%\GRID1VR\logs\proxy-<time>
 };
 const Config& GetConfig() noexcept;
@@ -96,6 +105,9 @@ struct Host {
     wchar_t path[MAX_PATH]{};
 };
 const Host& GetHost() noexcept;
+// A file in the folder the launcher keeps its settings in (GRID1VR_DATA_DIR, else
+// %LOCALAPPDATA%\GRID1VR), which is made when it is not there. False if there is none.
+bool DataFile(const wchar_t* name, wchar_t (&path)[MAX_PATH]) noexcept;
 // The running build's entry of a per-build table (null when the build is unknown or not the game).
 template <class T> const T* ForBuild(const T (&table)[build::Count]) noexcept {
     const Host& host = GetHost();
@@ -104,6 +116,9 @@ template <class T> const T* ForBuild(const T (&table)[build::Count]) noexcept {
 
 IDirect3D9* ObserveDirect3D(IDirect3D9* d3d, bool on12) noexcept; // device_hooks.cpp
 IDirect3DDevice9* ObservedDevice() noexcept;                       // the game's device, once created
+#ifdef GRID1VR_TEST_HOOKS
+void TestLost() noexcept;                                           // from now on it is lost
+#endif
 
 struct Counters {
     volatile LONG direct3dCreates;

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 
 namespace GRID1VR;
@@ -19,6 +20,8 @@ internal sealed record Shortcut(int Key, int Mods)
         return string.Join("+", parts);
     }
 
+    [DllImport("user32.dll")] private static extern uint MapVirtualKeyW(uint code, uint type);
+
     public static string KeyName(int key) => (VirtualKey)key switch
     {
         VirtualKey.Delete => "Delete",
@@ -29,6 +32,20 @@ internal sealed record Shortcut(int Key, int Mods)
         VirtualKey.PageUp => "Page Up",
         VirtualKey.Back => "Backspace",
         VirtualKey.Return => "Enter",
+        VirtualKey.Capital => "Caps Lock",
+        VirtualKey.Multiply => "Numpad *",
+        VirtualKey.Add => "Numpad +",
+        VirtualKey.Subtract => "Numpad -",
+        VirtualKey.Divide => "Numpad /",
+        VirtualKey.Decimal => "Numpad " + CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator,
+        VirtualKey.LControlKey => "Left Ctrl",
+        VirtualKey.RControlKey => "Right Ctrl",
+        VirtualKey.LShiftKey => "Left Shift",
+        VirtualKey.RShiftKey => "Right Shift",
+        VirtualKey.LMenu => "Left Alt",
+        VirtualKey.RMenu => "Right Alt",
+        // What is printed on it, which differs from keyboard to keyboard. Bit 15 marks an accent.
+        >= (VirtualKey)0xBA and <= (VirtualKey)0xE2 when (char)(MapVirtualKeyW((uint)key, 2) & 0x7FFF) is > ' ' and var printed => char.ToUpper(printed, CultureInfo.CurrentCulture).ToString(),
         var other => Enum.IsDefined(other) ? other.ToString() : $"Key 0x{key:X2}",
     };
 }

@@ -7,7 +7,7 @@ namespace GRID1VR.Wpf;
 internal sealed partial class GraphicsPage : SettingsPage
 {
     private static readonly Choice[] qualities = [new("", "GRID's own"), .. GraphicsQuality.Presets.Select(p => new Choice(p.Id, p.Label))],
-        mirrors = [new("1", "Left eye"), new("0", "Right eye"), new("2", "Both eyes")];
+        mirrors = [new("1", "Left eye"), new("0", "Right eye"), new("2", "Both eyes"), new("3", "Nothing")];
     private string reason = "", reasonFor = "";
 
     public GraphicsPage(Shell shell)
@@ -22,6 +22,7 @@ internal sealed partial class GraphicsPage : SettingsPage
         Bind(NoBloom, s => s.NoBloomVr, (s, v) => s.NoBloomVr = v);
         Bind(Detail, s => s.DetailAllAround, (s, v) => s.DetailAllAround = v);
         Bind(FovPercent, s => s.FovPercent, (s, v) => s.FovPercent = v);
+        Bind(FovFullWidth, s => s.FovFullWidth, (s, v) => s.FovFullWidth = v);
         Bind(NearCm, s => s.NearCm, (s, v) => s.NearCm = v);
         Bind(Mirror, mirrors, s => s.Mirror.ToString(CultureInfo.InvariantCulture), (s, v) => s.Mirror = int.Parse(v, CultureInfo.InvariantCulture));
         Ui.Tip(Recommend, "Sets the resolution and quality from the frame rate of your last VR drive. Undo puts yours back.");
@@ -41,7 +42,7 @@ internal sealed partial class GraphicsPage : SettingsPage
         UndoRecommend.Visibility = Ui.Shown(Shell.Undo is { } undo && (undo.Quality, undo.EyePercent) != (value.VrQuality, value.EyePercent));
         QualitySection.Summary = $"{value.EyePercent}%, {qualities.FirstOrDefault(q => q.Id == value.VrQuality)?.Label ?? qualities[0].Label}";
         MirrorSection.Summary = mirrors.FirstOrDefault(m => m.Id == value.Mirror.ToString(CultureInfo.InvariantCulture))?.Label ?? "";
-        ViewSection.Summary = value.FovPercent.ToString(CultureInfo.CurrentCulture) + "%";
+        ViewSection.Summary = value.FovPercent.ToString(CultureInfo.CurrentCulture) + "%" + (value is { FovFullWidth: true, FovPercent: < 100 } ? ", full width" : "");
     }
 
     private void RecommendClick(object sender, RoutedEventArgs e)

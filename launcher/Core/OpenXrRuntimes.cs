@@ -30,13 +30,26 @@ internal static class OpenXrRuntimes
     {
         Vdxr => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Virtual Desktop Streamer", "OpenXR",
             x64 ? "virtualdesktop-openxr.json" : "virtualdesktop-openxr-32.json"),
-        SteamVr => SteamLibrary.SteamLibraries().Select(root => Path.Combine(root, "steamapps", "common", "SteamVR",
-                       x64 ? "steamxr_win64.json" : "steamxr_win32.json"))
-                       .FirstOrDefault(File.Exists),
+        SteamVr => SteamLibrary.SteamLibraries().Select(root => Path.Combine(root, "steamapps", "common", "SteamVR"))
+                       .Concat(RegisteredSteamVr(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "openvr", "openvrpaths.vrpath")))
+                       .Select(folder => Path.Combine(folder, x64 ? "steamxr_win64.json" : "steamxr_win32.json")).FirstOrDefault(File.Exists),
         Oculus => OculusManifest(x64),
         Other => string.IsNullOrWhiteSpace(OtherManifest) ? null : OtherManifest,
         _ => null,
     };
+
+    // The folders SteamVR has registered itself in: it is there too when Windows still names an older Steam folder.
+    internal static IReadOnlyList<string> RegisteredSteamVr(string file)
+    {
+        try
+        {
+            if (!File.Exists(file) || new FileInfo(file).Length > 65536) return [];
+            using var document = JsonDocument.Parse(File.ReadAllText(file));
+            return document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("runtime", out var folders) && folders.ValueKind == JsonValueKind.Array
+                ? [.. folders.EnumerateArray().Where(f => f.ValueKind == JsonValueKind.String).Select(f => f.GetString()!).Where(Path.IsPathFullyQualified)] : [];
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return []; }
+    }
 
     // Meta's runtime: the Meta Horizon Link app installs it under Program Files\Meta Horizon (the
     // older Oculus app under Program Files\Oculus), on another drive too; the OpenXR runtimes
@@ -117,7 +130,7 @@ internal static class OpenXrRuntimes
             return choice switch
             {
                 Vdxr => $"Virtual Desktop Streamer's {bits}-bit OpenXR runtime was not found. Install Virtual Desktop Streamer or choose another VR runtime.",
-                SteamVr => "SteamVR is not installed in a Steam library. Install SteamVR or choose another VR runtime.",
+                SteamVr => "SteamVR was not found. Install it from Steam, or choose another VR runtime.",
                 Oculus => $"The Meta Quest Link (Oculus) {bits}-bit OpenXR runtime was not found ({manifest}). Install the Meta Horizon Link PC app or choose another VR runtime.",
                 Other => $"The OpenXR runtime manifest was not found: {manifest}",
                 _ => $"The default {bits}-bit OpenXR runtime manifest is missing at {manifest}.",

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 
 namespace GRID1VR;
 
@@ -9,7 +10,7 @@ internal sealed record SeatPosition(string Car, double RightCm, double UpCm, dou
 {
     public const string AllCars = "*";
 
-    public string Name => Car == AllCars ? "Cars without their own" : Car.ToUpperInvariant();
+    public string Name(GameLists lists) => Car == AllCars ? "Cars without their own" : lists.Car(Car);
 
     // Where the seat is from the game's own camera, in words.
     public string Place
@@ -35,7 +36,7 @@ internal static class SeatPositions
         var seats = new List<SeatPosition>();
         if (File.Exists(PathName))
         {
-            foreach (var line in File.ReadAllLines(PathName))
+            foreach (var line in SessionJournal.Patiently(() => File.ReadAllLines(PathName)))
             {
                 var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
                 if (line.StartsWith('#') || parts.Length != 4) continue;
@@ -62,10 +63,8 @@ internal static class SeatPositions
     {
         var remove = new HashSet<string>(cars, StringComparer.OrdinalIgnoreCase);
         var kept = Load().Where(seat => !remove.Contains(seat.Car)).ToList();
-        Directory.CreateDirectory(Path.GetDirectoryName(PathName)!);
-        var temporary = PathName + ".tmp";
-        File.WriteAllLines(temporary, kept.Select(seat => string.Create(CultureInfo.InvariantCulture, $"{seat.Car} {seat.RightCm:0.0} {seat.UpCm:0.0} {seat.BackCm:0.0}")).Prepend(Header));
-        File.Move(temporary, PathName, true);
+        var lines = kept.Select(seat => string.Create(CultureInfo.InvariantCulture, $"{seat.Car} {seat.RightCm:0.0} {seat.UpCm:0.0} {seat.BackCm:0.0}")).Prepend(Header);
+        SessionJournal.WriteAtomically(PathName, Encoding.UTF8.GetBytes(string.Concat(lines.Select(line => line + "\r\n"))));
         if (remove.Contains(SeatPosition.AllCars) && File.Exists(LegacyPath)) File.Delete(LegacyPath);
     }
 }

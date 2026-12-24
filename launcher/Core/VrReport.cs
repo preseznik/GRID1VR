@@ -95,9 +95,17 @@ internal sealed record Recommendation(bool Changes, string Quality, int EyePerce
                 return Keep($"The last session held {target} with these settings. Keep them.");
             case "gpu":
                 var fits = Five(eye * Math.Sqrt(last.Median / last.Target) * 0.95);
-                if (fits >= 70) return Eye(Math.Min(fits, eye - 5), $"The last session ran at {rate} with the graphics card as the limit. The resolution goes down to {Math.Min(fits, eye - 5)}%.");
                 var lighter = Lighter("");
-                return new(true, lighter.Quality, 80, $"The last session ran at {rate} with the graphics card as the limit, even at {eye}%. {GraphicsQuality.Find(lighter.Quality)!.Label} quality and 80% are lighter.");
+                if (fits >= 70 || !lighter.Changes)
+                {
+                    var smaller = Math.Max(Math.Min(fits, eye - 5), 50);
+                    return smaller == eye ? Keep($"The last session ran at {rate} with the graphics card as the limit, with the lightest quality and the lowest resolution there are. Fewer opponents help.")
+                        : Eye(smaller, $"The last session ran at {rate} with the graphics card as the limit. The resolution goes down to {smaller}%.");
+                }
+                var together = Math.Min(80, eye);
+                var label = GraphicsQuality.Find(lighter.Quality)!.Label;
+                return new(true, lighter.Quality, together, $"The last session ran at {rate} with the graphics card as the limit, even at {eye}%. " +
+                    (together < eye ? $"{label} quality and {together}% are lighter." : $"The quality goes down to {label}."));
             case "cpu":
                 return Lighter($"The last session ran at {rate} with the processor as the limit.");
             default:

@@ -1,8 +1,19 @@
 #include <cstdio>
 #include "common.h"
+#include "display_modes.h"
 #include "vr_screen.h"
 #include "stereo.h"
+#include "code_check.h"
+#include "diagnostics.h"
+#include "exposure.h"
 #include "eye_shaders.h"
+#include "game_window.h"
+#include "graphics_memory.h"
+#include "cockpit_panels.h"
+#include "hud_blend.h"
+#include "memory_watch.h"
+#include "mirror_picture.h"
+#include "quit_watch.h"
 #include "window_present.h"
 #include "perf_display.h"
 #ifdef GRID1VR_TEST_HOOKS
@@ -14,12 +25,12 @@
 #include <d3d9on12.h>
 #include <tlhelp32.h>
 #include <algorithm>
+#include <intrin.h>
 #include <iterator>
 #include <mutex>
 
 extern "C" {
 extern const unsigned grid1vr_slot_d3d9_CreateDevice, grid1vr_slot_dev_Reset, grid1vr_slot_dev_Present,
-    grid1vr_slot_d3d9_GetAdapterModeCount, grid1vr_slot_d3d9_EnumAdapterModes,
     grid1vr_slot_dev_CreateTexture, grid1vr_slot_dev_CreateVertexBuffer, grid1vr_slot_dev_CreateIndexBuffer,
     grid1vr_slot_dev_CreateRenderTarget, grid1vr_slot_dev_CreateDepthStencilSurface,
     grid1vr_slot_dev_CreateOffscreenPlainSurface;
@@ -74,12 +85,63 @@ void LogPresentParameters(const char* what, const D3DPRESENT_PARAMETERS* p) {
         p->PresentationInterval);
 }
 
+// GRID's picture is gone for good. Its end of a frame (0xA9DC70) takes a Present that fails for a lost device,
+// asks for a Reset and makes its render targets again, whatever came of that: in VR in every frame from then
+// on, until its address space is full. So it is told that all is well, draws nothing any more, and closes.
+std::atomic<bool> gone{false};
+
+void Gone(HRESULT state) {
+    if(gone.exchange(true)) return;
+    char why[100];
+    sprintf_s(why, state == D3D_OK ? "it asks for a Reset again and again" : "its Direct3D device is lost (%08lx)", state);
+    game_window::End(why);
+}
+
+#ifdef GRID1VR_TEST_HOOKS
+std::atomic<bool> testLost{false};
+using CooperativeFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*);
+CooperativeFn realCooperative{};
+HRESULT STDMETHODCALLTYPE HookCooperative(IDirect3DDevice9* device) {
+    return testLost ? D3DERR_DEVICENOTRESET : realCooperative(device);
+}
+#endif
+
 HRESULT STDMETHODCALLTYPE HookReset(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* p) {
+    if(gone) return D3D_OK;
     LogPresentParameters("Reset request", p);
+    if(graphics_memory::Now().textures) {
+        // A Reset takes everything off the card, and GRID counts on its textures to come back by themselves, which
+        // they do not in VR. Its picture keeps one size there: while all is well, the same again needs no Reset.
+        // With the device lost nothing brings the picture back; desktop_change.cpp keeps the usual cause from it.
+        const HRESULT state = device->TestCooperativeLevel();
+        IDirect3DSurface9* back = nullptr;
+        D3DSURFACE_DESC now{};
+        if(SUCCEEDED(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back))) {
+            back->GetDesc(&now);
+            back->Release();
+        }
+        // One after another picture, and again: GRID has lost its own, whatever the device says. A player who changes
+        // V-Sync asks for one now and then.
+        static LONG last = -10, inARow = 0;
+        const LONG picture = GetCounters().presents;
+        const bool same = p && p->BackBufferWidth == now.Width && p->BackBufferHeight == now.Height;
+        inARow = picture - last <= 2 ? inARow + 1 : 0;
+        last = picture;
+        if(state != D3D_OK || same && inARow >= 3) {
+            Gone(state);
+            return D3D_OK;
+        }
+        if(same) {
+            Log("Reset: left out, the picture stays as it is");
+            return D3D_OK;
+        }
+    }
     vr::OnReset();
     stereo::OnReset();
     window_present::OnReset();
     const HRESULT hr = realReset(device, p);
+    if(SUCCEEDED(hr) && p) game_window::Set(p->hDeviceWindow, p->Windowed);
+    if(SUCCEEDED(hr)) hud_blend::Forget();
     InterlockedIncrement(&GetCounters().resets);
     Log("Reset -> %08lx", hr);
     return hr;
@@ -92,71 +154,94 @@ DWORD presentThreadId = 0;
 volatile ULONGLONG lastPresentTick = 0;
 
 void LogThreadStack(DWORD threadId, const char* why) {
+    // Copied while the thread stands still, looked up once it runs again: the lookup takes locks the thread may hold.
+    static uintptr_t stack[0x4000];
+    size_t words = 0;
     HANDLE thread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, threadId);
     if(!thread) return;
     if(SuspendThread(thread) == DWORD(-1)) { CloseHandle(thread); return; }
     CONTEXT context{};
     context.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
-    char text[4000]{};
-    int used = 0;
-    if(GetThreadContext(thread, &context)) {
-        auto describe = [&](uintptr_t address) {
-            HMODULE module{};
-            char name[MAX_PATH]{};
-            if(!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                                   reinterpret_cast<LPCSTR>(address), &module) ||
-               !GetModuleFileNameA(module, name, MAX_PATH))
-                return false;
-            const char* base = strrchr(name, '\\');
-            HMODULE self{};
-            GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                               reinterpret_cast<LPCSTR>(&LogThreadStack), &self);
-            used += sprintf_s(text + used, sizeof text - used, " %s+%X",
-                              module == self ? "proxy" : (base ? base + 1 : name),
-                              unsigned(address - reinterpret_cast<uintptr_t>(module)));
-            return true;
-        };
-        describe(context.Eip);
-        MEMORY_BASIC_INFORMATION region{};
-        VirtualQuery(reinterpret_cast<void*>(context.Esp), &region, sizeof region);
+    MEMORY_BASIC_INFORMATION region{};
+    if(GetThreadContext(thread, &context) && VirtualQuery(reinterpret_cast<void*>(context.Esp), &region, sizeof region)) {
         const uintptr_t end = reinterpret_cast<uintptr_t>(region.BaseAddress) + region.RegionSize;
-        int found = 0;
-        for(uintptr_t at = context.Esp; at + 4 <= end && found < 110 && used < int(sizeof text) - 80; at += 4) {
-            const uintptr_t value = *reinterpret_cast<const uintptr_t*>(at);
-            MEMORY_BASIC_INFORMATION target{};
-            if(value < 0x10000 || !VirtualQuery(reinterpret_cast<void*>(value), &target, sizeof target) ||
-               !(target.Protect & (PAGE_EXECUTE_READ | PAGE_EXECUTE | PAGE_EXECUTE_READWRITE)))
-                continue;
-            if(describe(value)) ++found;
-        }
+        words = (std::min)(size_t(end - context.Esp) / sizeof *stack, std::size(stack));
+        memcpy(stack, reinterpret_cast<const void*>(context.Esp), words * sizeof *stack);
     }
     ResumeThread(thread);
     CloseHandle(thread);
+
+    char text[4000]{};
+    int used = 0;
+    HMODULE self{};
+    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCSTR>(&LogThreadStack), &self);
+    auto describe = [&](uintptr_t address) {
+        HMODULE module{};
+        char name[MAX_PATH]{};
+        if(!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               reinterpret_cast<LPCSTR>(address), &module) ||
+           !GetModuleFileNameA(module, name, MAX_PATH))
+            return false;
+        const char* base = strrchr(name, '\\');
+        used += sprintf_s(text + used, sizeof text - used, " %s+%X", module == self ? "proxy" : (base ? base + 1 : name),
+                          unsigned(address - reinterpret_cast<uintptr_t>(module)));
+        return true;
+    };
+    if(words) describe(context.Eip);
+    int found = 0;
+    for(size_t i = 0; i < words && found < 110 && used < int(sizeof text) - 80; ++i) {
+        const uintptr_t value = stack[i];
+        MEMORY_BASIC_INFORMATION target{};
+        if(value < 0x10000 || !VirtualQuery(reinterpret_cast<void*>(value), &target, sizeof target) ||
+           !(target.Protect & (PAGE_EXECUTE_READ | PAGE_EXECUTE | PAGE_EXECUTE_READWRITE)))
+            continue;
+        if(describe(value)) ++found;
+    }
     Log("%s: thread %lu at%s", why, threadId, text);
-    LogFlush();
 }
 
 DWORD WINAPI StallWatch(void*) {
     bool reported = false;
-    for(;;) {
+    ULONGLONG stalledSince = 0;
+    for(unsigned round = 0;; ++round) {
         Sleep(500);
+        memory_watch::Poll();
+        quit_watch::Poll();
+        diagnostics::Poll();
+        if(round % 120 == 0) code_check::Compare("while GRID runs");
         const ULONGLONG last = lastPresentTick;
         if(!last) continue;
+#ifdef GRID1VR_TEST_HOOKS
+        static bool asked = false; // as GRID ends, its window is asked as GRID's own look through the windows does (quit_watch.h)
+        if(!asked && quit_watch::Ending() && GetTickCount64() - last > 300) {
+            asked = true;
+            char title[64]{};
+            DWORD_PTR length = 0;
+            const ULONGLONG before = GetTickCount64();
+            const LRESULT answered = SendMessageTimeoutA(game_window::Get(), WM_GETTEXT, sizeof title, reinterpret_cast<LPARAM>(title), SMTO_NORMAL, 2000, &length);
+            Log("GRID ends: asked for its title, its window says \"%s\" %s %llu ms", title, answered ? "after" : "(no answer) in", GetTickCount64() - before);
+        }
+#endif
         const bool stalled = GetTickCount64() - last > 4000;
-        if(stalled && !reported) {
+        if(stalled && !reported && !quit_watch::Ending()) { // no pictures while GRID ends: as it should be
             char why[80];
             sprintf_s(why, "stall: no Present for %llu ms (phase %ld)", GetTickCount64() - last, presentPhase);
             LogThreadStack(presentThreadId, why);
+            LogFlush(); // should GRID be ended from outside now
             HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
             THREADENTRY32 entry{sizeof entry};
-            for(BOOL more = Thread32First(snapshot, &entry); more; more = Thread32Next(snapshot, &entry))
+            for(BOOL more = Thread32First(snapshot, &entry); more && lastPresentTick == last; more = Thread32Next(snapshot, &entry))
                 if(entry.th32OwnerProcessID == GetCurrentProcessId() && entry.th32ThreadID != presentThreadId &&
                    entry.th32ThreadID != GetCurrentThreadId())
                     LogThreadStack(entry.th32ThreadID, "stall: other thread");
             CloseHandle(snapshot);
+            LogFlush();
             reported = true;
-        } else if(!stalled) {
+            stalledSince = last;
+        } else if(!stalled && reported) {
             reported = false;
+            Log("stall: over; pictures again after %.1f s", double(last - stalledSince) / 1000);
         }
     }
 }
@@ -216,13 +301,19 @@ HRESULT STDMETHODCALLTYPE HookPresent(IDirect3DDevice9* device, const RECT* a, c
         presentThreadId = GetCurrentThreadId();
         if(HANDLE watch = CreateThread(nullptr, 0, &StallWatch, nullptr, 0, nullptr)) CloseHandle(watch);
     }
+    if(gone) { // it closes, without one more picture
+        vr::Shutdown();
+        Sleep(10);
+        lastPresentTick = GetTickCount64();
+        return D3D_OK;
+    }
     presentPhase = 1;
 #ifdef GRID1VR_TEST_HOOKS
+    if(testLost) return D3DERR_DRIVERINTERNALERROR;
     crash_watch::TestTick();
     probe::OnPresent(device);
     call_watch::OnPresent();
 #endif
-    stereo::BeforePresent(device);
 #ifdef GRID1VR_TEST_HOOKS
     TestFlatShot(device);
 #endif
@@ -230,6 +321,8 @@ HRESULT STDMETHODCALLTYPE HookPresent(IDirect3DDevice9* device, const RECT* a, c
     presentPhase = 2;
     perf::OnFrameEnd(device);
     const HRESULT hr = !a && !b && !w && !r && window_present::Present(device) ? D3D_OK : realPresent(device, a, b, w, r);
+    static HRESULT failed = D3D_OK;
+    if(FAILED(hr) && hr != failed) Log("Present -> %08lx, the device says %08lx", failed = hr, device->TestCooperativeLevel());
     perf::OnFrameStart(device);
     presentPhase = 0;
     lastPresentTick = GetTickCount64();
@@ -238,12 +331,16 @@ HRESULT STDMETHODCALLTYPE HookPresent(IDirect3DDevice9* device, const RECT* a, c
     QueryPerformanceCounter(&now);
     if(lastPresent.QuadPart) {
         const double interval = 1000.0 * double(now.QuadPart - lastPresent.QuadPart) / double(frequency.QuadPart);
+        diagnostics::OnPicture(interval);
         intervalSum += interval;
         intervalWorst = (std::max)(intervalWorst, interval);
         ++intervalCount;
     }
     lastPresent = now;
-    if(presents == 1) Log("first Present -> %08lx", hr);
+    if(presents == 1) {
+        Log("first Present -> %08lx", hr);
+        memory_watch::Note("GRID's first picture");
+    }
     if(intervalCount == 600) {
         Log("frames %ld: average %.2f ms, worst %.2f ms", presents, intervalSum / intervalCount, intervalWorst);
         intervalSum = intervalWorst = 0;
@@ -275,16 +372,24 @@ void ResourceFailed(const char* what, HRESULT hr, UINT a, UINT b, DWORD format, 
 
 HRESULT STDMETHODCALLTYPE HookCreateTexture(IDirect3DDevice9* device, UINT w, UINT h, UINT levels, DWORD usage, D3DFORMAT format, D3DPOOL pool,
                                             IDirect3DTexture9** out, HANDLE* shared) {
-    const HRESULT hr = realCreateTexture(device, w, h, levels, usage, format, pool, out, shared);
+    if(graphics_memory::CreateTexture(_ReturnAddress(), device, w, h, levels, usage, format, pool, out, shared)) return D3D_OK;
+    UINT givenLevels = levels;
+    DWORD givenUsage = usage;
+    mirror_picture::Create(w, h, givenLevels, givenUsage);
+    HRESULT hr = realCreateTexture(device, w, h, givenLevels, givenUsage, format, pool, out, shared);
+    if(FAILED(hr) && givenUsage != usage) hr = realCreateTexture(device, w, h, givenLevels = levels, givenUsage = usage, format, pool, out, shared);
     if(FAILED(hr)) ResourceFailed("texture", hr, w, h, format, pool, usage);
+    else if(usage & D3DUSAGE_RENDERTARGET && out) mirror_picture::Created(*out, w, h, givenLevels, givenUsage, _AddressOfReturnAddress());
     return hr;
 }
 HRESULT STDMETHODCALLTYPE HookCreateVertexBuffer(IDirect3DDevice9* device, UINT length, DWORD usage, DWORD fvf, D3DPOOL pool, void** out, HANDLE* shared) {
+    pool = graphics_memory::BufferPool(_ReturnAddress(), length, usage, pool);
     const HRESULT hr = realCreateVertexBuffer(device, length, usage, fvf, pool, out, shared);
     if(FAILED(hr)) ResourceFailed("vertex buffer", hr, length, 1, fvf, pool, usage);
     return hr;
 }
 HRESULT STDMETHODCALLTYPE HookCreateIndexBuffer(IDirect3DDevice9* device, UINT length, DWORD usage, DWORD format, D3DPOOL pool, void** out, HANDLE* shared) {
+    pool = graphics_memory::BufferPool(_ReturnAddress(), length, usage, pool);
     const HRESULT hr = realCreateIndexBuffer(device, length, usage, format, pool, out, shared);
     if(FAILED(hr)) ResourceFailed("index buffer", hr, length, 1, format, pool, usage);
     return hr;
@@ -345,8 +450,17 @@ void HookDevice(IDirect3DDevice9* device) {
         Hook(Slot<void*>(device, grid1vr_slot_dev_CreateRenderTarget), reinterpret_cast<void*>(&HookCreateRenderTarget), reinterpret_cast<void**>(&realCreateRenderTarget), "CreateRenderTarget") &
         Hook(Slot<void*>(device, grid1vr_slot_dev_CreateDepthStencilSurface), reinterpret_cast<void*>(&HookCreateDepthStencil), reinterpret_cast<void**>(&realCreateDepthStencil), "CreateDepthStencilSurface") &
         Hook(Slot<void*>(device, grid1vr_slot_dev_CreateOffscreenPlainSurface), reinterpret_cast<void*>(&HookCreateOffscreen), reinterpret_cast<void**>(&realCreateOffscreen), "CreateOffscreenPlainSurface");
+#ifdef GRID1VR_TEST_HOOKS
+    Hook(Slot<void*>(device, 3), reinterpret_cast<void*>(&HookCooperative), reinterpret_cast<void**>(&realCooperative), "TestCooperativeLevel");
+#endif
     const bool applied = ApplyHooks();
     Log("device hooks: Reset %d, Present %d, resource checks %d, applied %d", reset, present, resources, applied);
+    bool cardOnly = GetConfig().vr && applied && realCreateTexture;
+#ifdef GRID1VR_TEST_HOOKS
+    wchar_t off[4]{}; // GRID1VR_TEST_MANAGED=1: as GRID asks, to compare
+    if(GetEnvironmentVariableW(L"GRID1VR_TEST_MANAGED", off, 4) && off[0] == L'1') cardOnly = false;
+#endif
+    if(cardOnly) graphics_memory::Start(device, realCreateTexture);
 }
 
 HRESULT STDMETHODCALLTYPE HookCreateDevice(IDirect3D9* d3d, UINT adapter, D3DDEVTYPE type, HWND focus, DWORD behavior,
@@ -357,9 +471,13 @@ HRESULT STDMETHODCALLTYPE HookCreateDevice(IDirect3D9* d3d, UINT adapter, D3DDEV
         static_cast<void*>(focus), behavior);
     LogPresentParameters("CreateDevice request", p);
     const HRESULT hr = realCreateDevice(d3d, adapter, type, focus, behavior, p, out);
-    if(SUCCEEDED(hr)) window_present::SetWindow(p && p->hDeviceWindow ? p->hDeviceWindow : focus);
+    if(SUCCEEDED(hr)) {
+        const HWND window = p && p->hDeviceWindow ? p->hDeviceWindow : focus;
+        game_window::Set(window, p && p->Windowed);
+    }
     InterlockedIncrement(&GetCounters().deviceCreates);
     Log("CreateDevice -> %08lx device %p", hr, out ? static_cast<void*>(*out) : nullptr);
+    memory_watch::Step("GRID has its graphics device");
     if(SUCCEEDED(hr) && out && *out) {
         IUnknown* on12 = nullptr;
         if(SUCCEEDED((*out)->QueryInterface(IID_IDirect3DDevice9On12, reinterpret_cast<void**>(&on12)))) {
@@ -372,6 +490,10 @@ HRESULT STDMETHODCALLTYPE HookCreateDevice(IDirect3D9* d3d, UINT adapter, D3DDEV
         gameDevice = *out;
         HookDevice(*out);
         eye_shaders::HookDevice(*out);
+        hud_blend::HookDevice(*out);
+        mirror_picture::HookDevice(*out);
+        cockpit_panels::HookDevice(*out);
+        exposure::HookDevice(*out);
 #ifdef GRID1VR_TEST_HOOKS
         probe::HookDevice(*out);
 #endif
@@ -380,119 +502,11 @@ HRESULT STDMETHODCALLTYPE HookCreateDevice(IDirect3D9* d3d, UINT adapter, D3DDEV
     return hr;
 }
 
-// Display modes. DiRT 1, on the same engine, writes every mode it is offered, each refresh rate as its
-// own element, into hardware_settings_info.xml through a fixed-size XML node pool, and crashes at
-// startup when a modern display offers hundreds. GRID writes the same file, so it is offered each size
-// once, at 60 Hz when the display has it (else its first rate).
-using ModeCountFn = UINT(STDMETHODCALLTYPE*)(IDirect3D9*, UINT, D3DFORMAT);
-using EnumModesFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3D9*, UINT, D3DFORMAT, UINT, D3DDISPLAYMODE*);
-ModeCountFn realGetAdapterModeCount{};
-EnumModesFn realEnumAdapterModes{};
-
-struct ModeList {
-    UINT adapter;
-    D3DFORMAT format;
-    UINT count;
-    D3DDISPLAYMODE modes[96];
-};
-std::mutex modeLock;
-ModeList modeLists[8];
-unsigned modeListCount = 0;
-
-const ModeList* Modes(IDirect3D9* d3d, UINT adapter, D3DFORMAT format) {
-    std::lock_guard guard(modeLock);
-    for(unsigned i = 0; i < modeListCount; ++i)
-        if(modeLists[i].adapter == adapter && modeLists[i].format == format) return &modeLists[i];
-    if(modeListCount == std::size(modeLists)) return nullptr;
-    ModeList& list = modeLists[modeListCount];
-    list = {adapter, format, 0, {}};
-    const UINT all = realGetAdapterModeCount(d3d, adapter, format);
-    for(UINT i = 0; i < all; ++i) {
-        D3DDISPLAYMODE mode{};
-        if(FAILED(realEnumAdapterModes(d3d, adapter, format, i, &mode))) continue;
-        UINT slot = 0;
-        while(slot < list.count && (list.modes[slot].Width != mode.Width || list.modes[slot].Height != mode.Height)) ++slot;
-        if(slot == list.count) {
-            if(list.count == std::size(list.modes)) continue;
-            list.modes[list.count++] = mode;
-        } else if(mode.RefreshRate == 60) {
-            list.modes[slot] = mode;
-        }
-    }
-    // Some desktops list no modes at all (a Remote Desktop session, a display that is off): the
-    // desktop's current mode is offered then.
-    if(all == 0) {
-        D3DDISPLAYMODE current{};
-        if(SUCCEEDED(d3d->GetAdapterDisplayMode(adapter, &current)) && current.Width && current.Height) {
-            current.Format = format;
-            if(!current.RefreshRate) current.RefreshRate = 60;
-            list.modes[list.count++] = current;
-            Log("display modes: none listed; offering the desktop's %ux%u", current.Width, current.Height);
-        }
-    }
-    // In stereo the game can render at the headset's eye size: offered as one more size.
-    UINT eyeWidth = 0, eyeHeight = 0;
-    const Config& config = GetConfig();
-    if(config.vr && config.stereo && list.count && list.count < std::size(list.modes) && vr::EyeSize(eyeWidth, eyeHeight)) {
-        UINT slot = 0;
-        while(slot < list.count && (list.modes[slot].Width != eyeWidth || list.modes[slot].Height != eyeHeight)) ++slot;
-        if(slot == list.count) {
-            list.modes[list.count] = list.modes[0];
-            list.modes[list.count].Width = eyeWidth;
-            list.modes[list.count].Height = eyeHeight;
-            list.modes[list.count].RefreshRate = 60;
-            ++list.count;
-            Log("display modes: added the headset eye size %ux%u", eyeWidth, eyeHeight);
-        }
-    }
-    ++modeListCount;
-    Log("display modes, adapter %u format %d: %u offered to the game of %u", adapter, format, list.count, all);
-    return &list;
-}
-
-UINT STDMETHODCALLTYPE HookGetAdapterModeCount(IDirect3D9* d3d, UINT adapter, D3DFORMAT format) {
-    const ModeList* list = Modes(d3d, adapter, format);
-    return list ? list->count : realGetAdapterModeCount(d3d, adapter, format);
-}
-
-HRESULT STDMETHODCALLTYPE HookEnumAdapterModes(IDirect3D9* d3d, UINT adapter, D3DFORMAT format, UINT index, D3DDISPLAYMODE* mode) {
-    const ModeList* list = Modes(d3d, adapter, format);
-    if(!list) return realEnumAdapterModes(d3d, adapter, format, index, mode);
-    if(!mode || index >= list->count) return D3DERR_INVALIDCALL;
-    *mode = list->modes[index];
-    return D3D_OK;
-}
-
-// The engine also checks a size it is offered against Windows' display settings (it walks
-// EnumDisplaySettingsA for width, height, 32 bits and the rate) before it lists it or accepts it
-// from hardware_settings_config.xml. The headset eye size is appended after Windows' last mode.
-using EnumDisplaySettingsFn = BOOL(WINAPI*)(LPCSTR, DWORD, DEVMODEA*);
-EnumDisplaySettingsFn realEnumDisplaySettingsA{};
-long eyeModeIndex = -1; // the index the eye mode is reported at (the first one Windows has no mode for)
-
-BOOL WINAPI HookEnumDisplaySettingsA(LPCSTR device, DWORD index, DEVMODEA* mode) {
-    const BOOL found = realEnumDisplaySettingsA(device, index, mode);
-    if(found || !mode || index >= 0x10000) return found; // ENUM_CURRENT/REGISTRY_SETTINGS are large
-    UINT width = 0, height = 0;
-    const Config& config = GetConfig();
-    if(!config.vr || !config.stereo || !vr::EyeSize(width, height)) return found;
-    long expected = InterlockedCompareExchange(&eyeModeIndex, long(index), -1);
-    if(expected != -1 && expected != long(index)) return found;
-    if(!realEnumDisplaySettingsA(device, ENUM_CURRENT_SETTINGS, mode)) return found;
-    mode->dmPelsWidth = width;
-    mode->dmPelsHeight = height;
-    mode->dmBitsPerPel = 32;
-    mode->dmDisplayFrequency = 60;
-    mode->dmFields |= DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_DISPLAYFREQUENCY;
-    static bool logged = false;
-    if(!logged) {
-        logged = true;
-        Log("display settings: the headset eye size %ux%u reported as Windows mode %lu", width, height, index);
-    }
-    return TRUE;
-}
-
 } // namespace
+
+#ifdef GRID1VR_TEST_HOOKS
+void TestLost() noexcept { testLost = true; }
+#endif
 
 IDirect3DDevice9* ObservedDevice() noexcept { return gameDevice; }
 
@@ -505,17 +519,8 @@ IDirect3D9* ObserveDirect3D(IDirect3D9* d3d, bool on12) noexcept {
         hooked = true;
         Hook(Slot<void*>(d3d, grid1vr_slot_d3d9_CreateDevice), reinterpret_cast<void*>(&HookCreateDevice),
              reinterpret_cast<void**>(&realCreateDevice), "IDirect3D9::CreateDevice");
-        if(GetHost().isGame) {
-            Hook(Slot<void*>(d3d, grid1vr_slot_d3d9_GetAdapterModeCount), reinterpret_cast<void*>(&HookGetAdapterModeCount),
-                 reinterpret_cast<void**>(&realGetAdapterModeCount), "IDirect3D9::GetAdapterModeCount");
-            Hook(Slot<void*>(d3d, grid1vr_slot_d3d9_EnumAdapterModes), reinterpret_cast<void*>(&HookEnumAdapterModes),
-                 reinterpret_cast<void**>(&realEnumAdapterModes), "IDirect3D9::EnumAdapterModes");
-            if(HMODULE user32 = GetModuleHandleW(L"user32.dll"))
-                Hook(reinterpret_cast<void*>(GetProcAddress(user32, "EnumDisplaySettingsA")),
-                     reinterpret_cast<void*>(&HookEnumDisplaySettingsA), reinterpret_cast<void**>(&realEnumDisplaySettingsA),
-                     "EnumDisplaySettingsA");
-        }
         ApplyHooks();
+        if(GetHost().isGame) display_modes::Install(d3d);
     }
     return d3d;
 }

@@ -7,8 +7,9 @@ namespace GRID1VR;
 // graphicsDetail presets (ultralow to ultra) name an option of each category (shadows, particles,
 // crowd, ...), and each option is the attributes it writes into the game's hardware settings. A VR
 // session writes the chosen preset for the session only (the journal keeps the originals and puts
-// them back). Antialiasing, vsync, the resolution and the sound have their own settings, and damage
-// is part of the driving: none of them is part of a preset. Every VR preset turns motion blur off.
+// them back). Antialiasing, vsync, the resolution and the sound have their own settings, so has the
+// motion blur (the renderer leaves it out), and damage is part of the driving: none of them is part of
+// a preset.
 internal static class GraphicsQuality
 {
     public const string OptionsRelative = @"system\hardware_settings_options.xml";
@@ -17,16 +18,16 @@ internal static class GraphicsQuality
     public sealed record Preset(string Id, string Label, string Base, string Note, IReadOnlyDictionary<string, string> Changes);
 
     private static Preset Make(string id, string label, string basis, string note, params (string Category, string Option)[] changes) =>
-        new(id, label, basis, note, changes.Append(("motionBlur", "off")).ToDictionary(c => c.Item1, c => c.Item2));
+        new(id, label, basis, note, changes.ToDictionary(c => c.Category, c => c.Option));
 
     // From the heaviest to the lightest.
     public static readonly IReadOnlyList<Preset> Presets =
     [
-        Make("vrultra", "Ultra", "ultra", "GRID's Ultra without motion blur."),
-        Make("vrhigh", "High", "high", "GRID's High without motion blur."),
+        Make("vrultra", "Ultra", "ultra", "GRID's Ultra."),
+        Make("vrhigh", "High", "high", "GRID's High."),
         Make("vrbalanced", "Balanced", "high", "GRID's High with medium shadows, particles, trees and ground cover: most of the look for less.",
             ("shadows", "medium"), ("particles", "medium"), ("trees", "medium"), ("groundCover", "medium"), ("wind", "off")),
-        Make("vrmedium", "Medium", "medium", "GRID's Medium, its default, without motion blur."),
+        Make("vrmedium", "Medium", "medium", "GRID's Medium, its default."),
         Make("vrlow", "Low", "low", "GRID's Low: no sun shadows, no crowd and no mirrors."),
         Make("potato", "Potato", "ultralow", "The lightest: Low without particles, drivers and flags in the wind.", ("trees", "low")),
     ];
@@ -36,7 +37,7 @@ internal static class GraphicsQuality
 
     // The categories a preset sets.
     private static readonly HashSet<string> Categories =
-        ["headlights", "wind", "shadows", "particles", "mirrors", "crowd", "cloth", "groundCover", "trees", "reflections", "post", "motionBlur", "skidmarks",
+        ["headlights", "wind", "shadows", "particles", "mirrors", "crowd", "cloth", "groundCover", "trees", "reflections", "post", "skidmarks",
          "vehicleDrivers", "vehicleLOD", "track_relections"]; // the last as the game spells it
 
     // Options: category, option, "element@attribute" and its value; GamePresets: preset, category and option.
@@ -91,5 +92,5 @@ internal static class GraphicsQuality
     }
 
     // What a VR session's quality is, for matching a measured session to the settings now.
-    public static string Key(LauncherSettings s) => string.Create(CultureInfo.InvariantCulture, $"{Find(s.VrQuality)?.Id ?? "game"}|{s.EyePercent}|{s.FovPercent}|{s.Msaa}");
+    public static string Key(LauncherSettings s) => string.Create(CultureInfo.InvariantCulture, $"{Find(s.VrQuality)?.Id ?? "game"}|{s.EyePercent}|{s.FovPercent}{(s.FovFullWidth && s.FovPercent < 100 ? "w" : "")}|{s.Msaa}");
 }

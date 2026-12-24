@@ -46,6 +46,14 @@ internal static partial class SteamLibrary
         return null;
     }
 
+    // Whether steam.exe is in a folder above this one: SteamStub looks for it there and nowhere else.
+    public static bool ClientAbove(string folder)
+    {
+        for (var above = Path.GetDirectoryName(Path.GetFullPath(folder).TrimEnd('\\')); above is not null; above = Path.GetDirectoryName(above))
+            if (File.Exists(Path.Combine(above, "steam.exe"))) return true;
+        return false;
+    }
+
     [GeneratedRegex("\"path\"\\s+\"([^\"]+)\"")]
     private static partial Regex LibraryPath();
 

@@ -30,15 +30,29 @@ internal sealed record CareerSave(string Driver, string Progress, DateTime Saved
         return new(driver, progress, files.Length > 0 ? files.Max(f => f.LastWriteTime) : Directory.GetLastWriteTime(folder), files.Length, files.Sum(f => f.Length));
     }
 
-    internal static (string Driver, string Progress) Texts(byte[] record)
+    // What GRID keeps in a record. length: how many bytes that is, for a record whose last part GRID leaves
+    // unfinished; its sum then covers as many bytes of the file, and what follows them is of no account.
+    internal static byte[] Content(byte[] record, int length = int.MaxValue)
     {
         if (record.Length < Head + 4 + Part || record.Length > 1 << 20 || (record.Length - Head) % (4 + Part) != 0) throw new InvalidDataException("The record has an unexpected length.");
         uint sum = 0;
-        for (var at = Head; at < record.Length; at += 4) sum = unchecked(sum + BinaryPrimitives.ReadUInt32LittleEndian(record.AsSpan(at)));
+        for (var at = Head; at < record.Length && at - Head < length; at += 4) sum = unchecked(sum + BinaryPrimitives.ReadUInt32LittleEndian(record.AsSpan(at)));
         if (sum != BinaryPrimitives.ReadUInt32LittleEndian(record)) throw new InvalidDataException("The record is damaged.");
         using var aes = Aes.Create();
         aes.Key = key;
-        var plain = aes.DecryptEcb(record.AsSpan(Head + 4, Part), PaddingMode.None);
+        using var content = new MemoryStream(record.Length);
+        for (var at = Head; at < record.Length; at += 4 + Part)
+        {
+            if (BinaryPrimitives.ReadInt32LittleEndian(record.AsSpan(at)) is not (>= 0 and <= Part and var used)) throw new InvalidDataException("The record is not as expected.");
+            content.Write(aes.DecryptEcb(record.AsSpan(at + 4, Part), PaddingMode.None), 0, used);
+        }
+        return content.ToArray();
+    }
+
+    internal static (string Driver, string Progress) Texts(byte[] record)
+    {
+        var plain = Content(record);
+        if (plain.Length < 12) throw new InvalidDataException("The record is too short.");
         // Four lengths, a word, then the slot, the game's title, the driver and the progress.
         var texts = new string[4];
         for (int i = 0, at = 12; i < texts.Length; i++)
@@ -139,7 +153,7 @@ internal static class Careers
         var state = Settled();
         if (career.Id.Length == 0 || Has(state, career.Id)) return $"GRID has \"{career.Name}\" already.";
         if (ReadInfo(career.Id) is null) throw new InvalidOperationException($"\"{career.Name}\" is gone.");
-        var backup = Backup();
+        var backup = Backup(state);
         state = Keep(state, backup, out var kept);
         var starts = !Directory.Exists(SaveOf(career.Id));
         Put(state, backup, starts ? null : SaveOf(career.Id), career.Id);
@@ -158,7 +172,7 @@ internal static class Careers
         var state = Settled();
         if (state.Last is not { } last || Before() is not { } before) throw new InvalidOperationException("There is nothing to undo.");
         var source = Path.Combine(last.Backup, SaveName);
-        var backup = Backup();
+        var backup = Backup(state);
         state = Keep(state, backup, out _);
         Put(state, backup, Directory.Exists(source) ? source : null, ReadInfo(last.Before) is null ? null : last.Before);
         return $"GRID is back to {before}.";
@@ -225,8 +239,8 @@ internal static class Careers
         catch
         {
             if (Directory.Exists(old) && !Directory.Exists(Live)) Directory.Move(old, Live);
+            WriteState(state); // first: as long as the new save is there, Settled knows that it never took its place
             Clear(fresh);
-            WriteState(state);
             throw;
         }
         WriteState(new(owner, change));
@@ -250,13 +264,15 @@ internal static class Careers
         return state;
     }
 
-    // A folder with GRID's save as it is now; without one it stays empty.
-    private static string Backup()
+    // A folder with GRID's save as it is now; without one it stays empty. The one that Undo goes back to is not
+    // among the older ones that go.
+    private static string Backup(State state)
     {
         var folder = Path.Combine(Backups, DateTime.Now.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture));
         Directory.CreateDirectory(folder);
         if (Directory.Exists(Live)) CopyAll(Live, Path.Combine(folder, SaveName));
-        foreach (var older in Directory.GetDirectories(Backups).OrderByDescending(d => d, StringComparer.Ordinal).Skip(BackupsKept)) Clear(older);
+        foreach (var older in Directory.GetDirectories(Backups).OrderByDescending(d => d, StringComparer.Ordinal).Skip(BackupsKept))
+            if (older != folder && !older.Equals(state.Last?.Backup, StringComparison.OrdinalIgnoreCase)) Clear(older); // the new one can look older: a clock that was set back
         return folder;
     }
 
@@ -304,7 +320,13 @@ internal static class Careers
         foreach (var folder in Directory.GetDirectories(source, "*", SearchOption.AllDirectories).Prepend(source))
             Directory.CreateDirectory(Path.Combine(target, Path.GetRelativePath(source, folder)));
         foreach (var file in Directory.GetFiles(source, "*", SearchOption.AllDirectories))
-            File.Copy(file, Path.Combine(target, Path.GetRelativePath(source, file)), true);
+        {
+            var copy = Path.Combine(target, Path.GetRelativePath(source, file));
+            File.Copy(file, copy, true);
+            File.SetAttributes(copy, File.GetAttributes(copy) & ~FileAttributes.ReadOnly);
+            using var written = new FileStream(copy, FileMode.Open, FileAccess.ReadWrite);
+            written.Flush(true); // on the disk before what it was copied from may go
+        }
         if (!Same(source, target)) throw new IOException($"The copy of {source} did not come out right. GRID's save was not changed.");
     }
 
@@ -323,20 +345,10 @@ internal static class Careers
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 
-    private static Info? ReadInfo(string? id) => id is { Length: > 0 } && ReadJson<Info>(Path.Combine(FolderOf(id), InfoName)) is { Name.Length: > 0 } info ? info : null;
+    private static Info? ReadInfo(string? id) => id is { Length: > 0 } && AppData.Read<Info>(Path.Combine(FolderOf(id), InfoName)) is { Name.Length: > 0 } info ? info : null;
     private static void WriteInfo(string folder, Info info) => WriteJson(Path.Combine(folder, InfoName), info);
-    private static State ReadState() => ReadJson<State>(StatePath) ?? new(null, null);
+    private static State ReadState() => AppData.Read<State>(StatePath) ?? new(null, null);
     private static void WriteState(State state) => WriteJson(StatePath, state);
 
-    private static T? ReadJson<T>(string file) where T : class
-    {
-        try { return File.Exists(file) ? JsonSerializer.Deserialize<T>(File.ReadAllText(file)) : null; }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return null; }
-    }
-    private static void WriteJson<T>(string file, T value)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-        File.WriteAllText(file + ".new", JsonSerializer.Serialize(value, indented));
-        File.Move(file + ".new", file, true);
-    }
+    private static void WriteJson<T>(string file, T value) => SessionJournal.WriteAtomically(file, JsonSerializer.SerializeToUtf8Bytes(value, indented));
 }

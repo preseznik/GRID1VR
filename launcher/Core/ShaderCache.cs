@@ -1,13 +1,14 @@
 namespace GRID1VR;
 
-// NVIDIA's driver maps a game's whole DirectX shader cache file into the game. GRID 1 is a 32-bit
-// game, so once its cache file has grown to 512 MB the game's start-up memory no longer fits and it
-// can close while loading, without an error (DiRT2VR's finding, on a later version of this engine). The driver
-// rebuilds the cache, so an oversized GRID 1 cache file is removed before launch. Only files whose
-// header names grid.exe are touched; other programs' caches are left alone.
+// NVIDIA's driver maps a game's whole DirectX shader cache file into the game. The file grows in steps: 1 MB,
+// 16 MB, 256 MB, 1 GB. GRID is a 32-bit game with 2 GB for everything, so with a file of 256 MB or more a
+// race in VR no longer fits and GRID closes while loading. Such a file often holds next to nothing: it keeps
+// its size when the driver empties it. The driver builds the cache again, so a GRID cache file above 16 MB is
+// removed before launch. Only files whose header names grid.exe are touched; other programs' caches are left
+// alone. src/driver_cache.cpp keeps the file from growing so far while GRID runs.
 internal static class ShaderCache
 {
-    public const long LimitBytes = 512L * 1024 * 1024;
+    public const long LimitBytes = 32L * 1024 * 1024;
     private static readonly byte[] Magic = "nvph"u8.ToArray();
     private static readonly byte[] GameName = "grid.exe\0"u8.ToArray();
     private const int NameOffset = 13;

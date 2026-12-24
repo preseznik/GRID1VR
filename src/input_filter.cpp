@@ -1,6 +1,8 @@
 #include "input_filter.h"
 #include "settings_panel.h"
+#include "vr_screen.h"
 #include <MinHook.h>
+#include <atomic>
 #include <cstdlib>
 #include <iterator>
 #include <mutex>
@@ -34,14 +36,37 @@ bool IsKeyboard(IDirectInputDevice8A* device) {
     return keyboard;
 }
 
+unsigned HeldWithIt() {
+    const auto down = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
+    return (down(VK_CONTROL) ? kCtrl : 0) | (down(VK_MENU) ? kAlt : 0) | (down(VK_SHIFT) ? kShift : 0);
+}
+
+// For each of the two ways to read the keyboard.
+TakenKeys takenFromState, takenFromEvents;
+
+bool Take(TakenKeys& from, unsigned dik, bool down, unsigned held) {
+    static const Shortcut all[] = {{DikOf(GetConfig().recenterKey), GetConfig().recenterMods},
+                                   {DikOf(GetConfig().vrKey), GetConfig().vrMods},
+                                   {DikOf(GetConfig().fpsKey), GetConfig().fpsMods},
+                                   {DikOf(GetConfig().shotKey), GetConfig().shotMods}};
+    if(!from.Take(dik, down, down && IsShortcut(all, dik, held))) return false;
+    static std::atomic<bool> told{false};
+    if(!told.exchange(true)) Log("input: the keys of the mod's shortcuts do not reach the game while they are held (the first: %02x)", dik);
+    return true;
+}
+
 HRESULT STDMETHODCALLTYPE HookDeviceState(IDirectInputDevice8A* device, DWORD size, void* data) {
     HRESULT hr = realDeviceState(device, size, data);
+    if(SUCCEEDED(hr)) FilterWheel(size, data);
     if(!data || size != 256 || !IsKeyboard(device)) return hr;
     if(testState) hr = testState(device, data, hr);
-    if(SUCCEEDED(hr)) {
+    if(SUCCEEDED(hr) && vr::Live()) {
         BYTE* keys = static_cast<BYTE*>(data);
-        for(unsigned dik = 0; dik < 256; ++dik)
-            if(keys[dik] && panel::BlocksDik(dik)) keys[dik] = 0;
+        const unsigned held = HeldWithIt();
+        for(unsigned dik = 0; dik < 256; ++dik) {
+            const bool taken = Take(takenFromState, dik, keys[dik] != 0, held);
+            if(keys[dik] && (taken || panel::BlocksDik(dik))) keys[dik] = 0;
+        }
     }
     return hr;
 }
@@ -51,10 +76,14 @@ HRESULT STDMETHODCALLTYPE HookDeviceData(IDirectInputDevice8A* device, DWORD siz
     HRESULT hr = realDeviceData(device, size, data, count, flags);
     if(!data || !count || size != sizeof(DIDEVICEOBJECTDATA) || (flags & DIGDD_PEEK) || !IsKeyboard(device)) return hr;
     if(testData) hr = testData(device, data, count, capacity, hr);
-    if(SUCCEEDED(hr)) {
+    if(SUCCEEDED(hr) && vr::Live()) {
         DWORD kept = 0;
-        for(DWORD i = 0; i < *count; ++i)
-            if(!panel::BlocksDik(data[i].dwOfs)) data[kept++] = data[i];
+        const unsigned held = *count ? HeldWithIt() : 0;
+        for(DWORD i = 0; i < *count; ++i) {
+            const bool down = (data[i].dwData & 0x80) != 0;
+            // A key let go while the panel is open may have been down before it: GRID is told.
+            if(!Take(takenFromEvents, data[i].dwOfs, down, held) && !(down && panel::BlocksDik(data[i].dwOfs))) data[kept++] = data[i];
+        }
         *count = kept;
     }
     return hr;
@@ -75,16 +104,7 @@ DWORD WINAPI HookGetState(DWORD user, XINPUT_STATE* state) {
     const DWORD result = RawState(user, state);
     if(result != ERROR_SUCCESS || !state) return result;
     if(observer) observer(user, state->Gamepad);
-    const WORD blocked = panel::BlockedPadButtons(state->Gamepad.wButtons);
-    if(blocked) {
-        state->Gamepad.wButtons &= WORD(~blocked);
-        static unsigned logged = 0; // each button once
-        if(blocked & ~logged) {
-            logged |= blocked;
-            Log("input: the settings panel keeps controller buttons %04x from the game", blocked);
-        }
-    }
-    if(panel::BlocksPadStick()) state->Gamepad.sThumbLX = state->Gamepad.sThumbLY = 0;
+    if(vr::Live()) panel::FilterPad(user, state->Gamepad); // there is no panel on the flat screen
     return result;
 }
 
@@ -112,9 +132,15 @@ bool ReadPads(XINPUT_GAMEPAD& pad) noexcept {
     pad = {};
     if(!realGetState) return false;
     bool any = false;
+    static ULONGLONG again[XUSER_MAX_COUNT]{}; // an empty place is asked every two seconds: Windows looks for a controller each time
+    const ULONGLONG now = GetTickCount64();
     for(DWORD user = 0; user < XUSER_MAX_COUNT; ++user) {
         XINPUT_STATE state{};
-        if(RawState(user, &state) != ERROR_SUCCESS) continue;
+        if(now < again[user]) continue;
+        if(RawState(user, &state) != ERROR_SUCCESS) {
+            again[user] = now + 2000;
+            continue;
+        }
         any = true;
         const XINPUT_GAMEPAD& g = state.Gamepad;
         pad.wButtons |= g.wButtons;
@@ -126,6 +152,13 @@ bool ReadPads(XINPUT_GAMEPAD& pad) noexcept {
         pad.bRightTrigger = (std::max)(pad.bRightTrigger, g.bRightTrigger);
     }
     return any;
+}
+
+void FilterWheel(DWORD size, void* state) noexcept {
+    if(size != sizeof(DIJOYSTATE2) || !state || !panel::HoldsRace()) return;
+    auto& wheel = *static_cast<DIJOYSTATE2*>(state);
+    memset(wheel.rgbButtons, 0, sizeof wheel.rgbButtons);
+    memset(wheel.rgdwPOV, 0xFF, sizeof wheel.rgdwPOV);
 }
 
 void SetTestFilters(StateFilter state, DataFilter data) noexcept {

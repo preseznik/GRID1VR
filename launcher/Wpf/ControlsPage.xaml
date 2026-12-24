@@ -5,19 +5,54 @@
       <TextBlock Style="{DynamicResource Hint}" Margin="0,0,0,18" Text="Click one, then press the key you want, with Ctrl, Alt or Shift if you like. Esc leaves it as it was. For a button, press it on the wheel or controller."/>
       <StackPanel x:Name="Rows"/>
       <TextBlock x:Name="Doubles" Style="{DynamicResource Text}" Foreground="{DynamicResource Accent}" Margin="0,2,0,8" AutomationProperties.LiveSetting="Polite"/>
-      <TextBlock Style="{DynamicResource Hint}" Text="Always there: Ctrl with the numpad moves the seat. In the settings panel the arrow keys choose and change, Enter saves and Esc leaves."/>
+      <TextBlock Style="{DynamicResource Hint}" Text="Always there: Ctrl with the numpad moves the seat. The settings panel shows the keys it uses."/>
     </StackPanel></g:Section>
     <g:Section x:Name="FeelSection" Header="Force feedback and rumble"><StackPanel>
-      <TextBlock Style="{DynamicResource Hint}" Margin="0,0,0,16" Text="100% is as GRID has it, 0% is off. They count on the monitor too."/>
+      <TextBlock Style="{DynamicResource Hint}" Margin="0,0,0,16" Text="100% is as GRID has it, 0% is off. Rumble from the engine and the brakes is extra: GRID has none. This applies on the monitor too."/>
       <g:Columns MinColumn="260" Gap="28">
         <g:SliderField x:Name="FfbWeight" Label="Wheel weight" Minimum="0" Maximum="200" Step="10" Suffix="%"/>
         <g:SliderField x:Name="FfbEffects" Label="Wheel vibration" Minimum="0" Maximum="200" Step="10" Suffix="%"/>
         <g:SliderField x:Name="Rumble" Label="Controller rumble" Minimum="0" Maximum="400" Step="25" Suffix="%"/>
+        <g:SliderField x:Name="RumbleEngine" Label="Engine rumble" Minimum="0" Maximum="100" Step="5" Suffix="%"/>
+        <g:SliderField x:Name="RumbleBraking" Label="Braking rumble" Minimum="0" Maximum="100" Step="5" Suffix="%"/>
       </g:Columns>
       <Button x:Name="FeelReset" Style="{DynamicResource Link}" Margin="0,14,0,0" Content="Back to GRID's own" Click="FeelResetClick"/>
     </StackPanel></g:Section>
-    <g:Section x:Name="DrivingSection" Header="Driving"><StackPanel>
-      <TextBlock Style="{DynamicResource Text}" Text="Steering, pedals and gears are set up in GRID itself, under Options. GRID 1 VR changes none of it."/>
+    <g:Section x:Name="DrivingSection" Header="Wheel, pedals and shifter"><StackPanel>
+      <g:Option x:Name="OwnControls" Content="Drive with the controls set here" Note="For wheels GRID does not know, and for several devices together. GRID gets them for each session, on the monitor too. Its own files stay as they are."/>
+      <TextBlock x:Name="WheelUnknown" Style="{DynamicResource Text}" Foreground="{DynamicResource Accent}" Margin="0,0,0,16" AutomationProperties.LiveSetting="Polite"/>
+      <WrapPanel Margin="0,0,0,16">
+        <Button x:Name="SetUpAll" Content="Set up step by step" Margin="0,0,10,8" Click="SetUpAllClick"/>
+        <Button x:Name="LiveInput" Content="See what they send" Margin="0,0,0,8" Click="LiveInputClick"/>
+      </WrapPanel>
+      <g:Segments x:Name="DrivingPart" AutomationProperties.Name="Controls for"/>
+      <TextBlock x:Name="PartAbout" Style="{DynamicResource Hint}" Margin="0,12,0,0"/>
+      <StackPanel x:Name="DrivingRows" Margin="0,14,0,0"/>
+      <TextBlock x:Name="DrivingProblems" Style="{DynamicResource Text}" Foreground="{DynamicResource Accent}" Margin="0,2,0,8" AutomationProperties.LiveSetting="Polite"/>
+      <StackPanel x:Name="LockPart" Margin="0,8,0,16">
+        <g:Columns MinColumn="260" Gap="28">
+          <g:SliderField x:Name="FullLock" Label="Full lock in GRID after" Minimum="90" Maximum="900" Step="10" Suffix="°"/>
+          <StackPanel><TextBlock Style="{DynamicResource Field}" Text="Your wheel's rotation, lock to lock"/><ComboBox x:Name="OwnRotation" Width="150" HorizontalAlignment="Left" AutomationProperties.Name="Your wheel's rotation, lock to lock"/></StackPanel>
+        </g:Columns>
+        <TextBlock Style="{DynamicResource Hint}" Margin="0,8,0,0" Text="Lock to lock. Fewer degrees steer faster: a race car's wheel turns about 400 to 540."/>
+      </StackPanel>
+      <TextBlock Style="{DynamicResource Field}" Margin="0,4,0,6" Text="Saved sets"/>
+      <DockPanel x:Name="SetsRow" Margin="0,0,0,8"><Button x:Name="UseSet" DockPanel.Dock="Right" Content="Use" Margin="10,0,0,0" MinWidth="96" Click="UseSetClick"/><ComboBox x:Name="Sets" AutomationProperties.Name="Saved sets"/></DockPanel>
+      <WrapPanel>
+        <Button x:Name="SaveSet" Style="{DynamicResource Link}" Content="Save these as…" Margin="0,0,20,0" Click="SaveSetClick"/>
+        <Button x:Name="DeleteSet" Style="{DynamicResource Link}" Content="Delete" Margin="0,0,20,0" Click="DeleteSetClick"/>
+        <Button x:Name="ClearAll" Style="{DynamicResource Link}" Content="Remove all controls" Click="ClearAllClick"/>
+      </WrapPanel>
+    </StackPanel></g:Section>
+    <g:Section x:Name="TelemetrySection" Header="Telemetry" Advanced="True"><StackPanel>
+      <g:Option x:Name="Telemetry" Content="Send telemetry while GRID runs" Note="Speed, gear, pedals and G-forces over the network (UDP), for dashboards and motion rigs. On for each session, on the monitor too."/>
+      <g:Columns x:Name="TelemetryPart" MinColumn="180" Gap="28" Margin="0,2,0,0">
+        <StackPanel><TextBlock Style="{DynamicResource Field}" Text="Address"/><g:Input x:Name="TelemetryAddress" MaxLength="15" AutomationProperties.Name="Telemetry address"/></StackPanel>
+        <StackPanel><TextBlock Style="{DynamicResource Field}" Text="Port"/><g:Input x:Name="TelemetryPort" MaxLength="5" AutomationProperties.Name="Telemetry port"/></StackPanel>
+        <StackPanel><TextBlock Style="{DynamicResource Field}" Text="Detail"/><g:Segments x:Name="TelemetryDetail" AutomationProperties.Name="Telemetry detail"/></StackPanel>
+      </g:Columns>
+      <TextBlock x:Name="TelemetryProblem" Style="{DynamicResource Text}" Foreground="{DynamicResource Accent}" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite"/>
+      <TextBlock Style="{DynamicResource Hint}" Margin="0,8,0,0" Text="127.0.0.1 is this PC. Most tools listen on port 20777 and want all of it. GRID does not send the engine's revs."/>
     </StackPanel></g:Section>
   </StackPanel>
 </g:SettingsPage>

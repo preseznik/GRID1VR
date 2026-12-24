@@ -1,0 +1,12 @@
+cmake_minimum_required(VERSION 3.24)
+project(GRID1VRDrivingInput LANGUAGES CXX)
+
+if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+  message(FATAL_ERROR "driving_input.dll is part of the launcher, which is 64-bit")
+endif()
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+add_library(driving_input SHARED input.cpp)
+target_compile_features(driving_input PRIVATE cxx_std_20)
+target_compile_definitions(driving_input PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_options(driving_input PRIVATE /W4 /EHsc)
+target_link_libraries(driving_input PRIVATE dinput8 dxguid xinput9_1_0 ole32)

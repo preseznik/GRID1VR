@@ -22,8 +22,9 @@ AppPublisher=preseznik
 AppPublisherURL=https://github.com/preseznik/GRID1VR
 DefaultDirName={autopf}\GRID1VR
 DisableProgramGroupPage=yes
+; For the player who runs it, never with another account's rights: the settings, and what an unfinished session
+; changed, are in the player's own folders.
 PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#Stage}\..
@@ -68,16 +69,25 @@ begin
     Result := 'Close GRID 1 VR (and the game), then run Setup again.';
     exit;
   end;
-  if FileExists(ExpandConstant('{app}\GRID1VR.exe')) then
-    if not Exec(ExpandConstant('{app}\GRID1VR.exe'), '--recover-all', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
-      Result := 'An unfinished GRID 1 VR session left files in the game folder that could not be put back. Open GRID 1 VR and click Restore original files, then run Setup again.';
+  // One that does not start (removed or damaged) is what this Setup repairs: the new one puts everything back before
+  // its first launch. So it is with what a session left on a drive that is not connected (4).
+  if FileExists(ExpandConstant('{app}\GRID1VR.exe')) and
+     Exec(ExpandConstant('{app}\GRID1VR.exe'), '--recover-all', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+  begin
+    if ResultCode = 1 then
+      Result := 'An unfinished GRID 1 VR session changed something that could not be put back. Open GRID 1 VR and click Restore original files to see what, then run Setup again.';
+    if ResultCode = 2 then
+      Result := 'Close the game, then run Setup again.';
+  end;
 end;
 
-// Before removing the launcher, put back anything an unfinished session left in a game folder
-// (the renderer's d3d9.dll, the session's settings file, the game's graphics settings).
+// Before removing the launcher, put back anything an unfinished session changed (the renderer's d3d9.dll
+// and the session's settings file in the game folder, the game's graphics settings). What cannot be put back
+// is the player's to decide: the launcher can always be removed.
 function InitializeUninstall(): Boolean;
 var
-  ResultCode: Integer;
+  ResultCode, Silently: Integer;
+  Why: String;
 begin
   Result := False;
   if CheckForMutexes('GRID1VR.Launcher') then
@@ -85,10 +95,28 @@ begin
     SuppressibleMsgBox('Close GRID 1 VR (and the game) before uninstalling.', mbError, MB_OK, IDOK);
     exit;
   end;
-  if not Exec(ExpandConstant('{app}\GRID1VR.exe'), '--recover-all', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+  if not Exec(ExpandConstant('{app}\GRID1VR.exe'), '--recover-all', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    ResultCode := -1;
+  if ResultCode = 2 then
   begin
-    SuppressibleMsgBox('GRID 1 VR could not restore the files of an unfinished session. Open GRID 1 VR and click Restore original files, then uninstall again.', mbError, MB_OK, IDOK);
+    SuppressibleMsgBox('Close the game before uninstalling GRID 1 VR.', mbError, MB_OK, IDOK);
     exit;
+  end;
+  if ResultCode <> 0 then
+  begin
+    Silently := IDYES;
+    case ResultCode of
+      1:
+        begin
+          Why := 'An unfinished GRID 1 VR session changed something that could not be put back. Open GRID 1 VR and click Restore original files to see what.';
+          Silently := IDNO;
+        end;
+      4: Why := 'What an unfinished GRID 1 VR session changed is on a drive that is not connected, so it stays. The game runs with it too, without VR.';
+    else
+      Why := 'GRID1VR.exe is missing or does not start. If a GRID 1 VR session did not finish, d3d9.dll and GRID1VR_Session.env may still be in the game folder. You can delete them there.';
+    end;
+    if SuppressibleMsgBox(Why + #13#10#13#10 + 'Uninstall GRID 1 VR now?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2, Silently) <> IDYES then
+      exit;
   end;
   // Asked, never assumed (a silent uninstall keeps everything): the session logs and downloaded
   // installers go to the Recycle Bin. Settings, seat positions, settings profiles and the careers kept

@@ -42,6 +42,8 @@
   <ItemGroup>
     <!-- The d3d9.dll proxy, put into the game folder for each session. -->
     <Content Condition="Exists('$(NativeBin)\d3d9.dll')" Include="$(NativeBin)\d3d9.dll" Link="renderer\d3d9.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <!-- Reads wheels, pedals and controllers for Controls (tools\driving-input). -->
+    <Content Condition="Exists('$(NativeBin)\driving_input.dll')" Include="$(NativeBin)\driving_input.dll" Link="driving_input.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <!-- What's new, in Help. -->
     <Content Include="..\CHANGELOG.md;..\README.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>

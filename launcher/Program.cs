@@ -12,8 +12,8 @@ internal static class Program
     {
         switch (args)
         {
-            // --recover-all: puts back what any unfinished session left in a game folder (the uninstaller).
-            // Exit code 0 when nothing is left pending.
+            // --recover-all: puts back what any unfinished session changed (Setup and the uninstaller). Exit code 0: nothing
+            // is left to put back; 1: something could not be; 2: GRID runs; 4: files on a drive that is not connected.
             case ["--recover-all"]: return RecoverAll();
             // --guard ...: started by a session (GameSession.StartGuard), never by hand.
             case ["--guard", ..]: return GameSession.Guard(args[1..]);
@@ -43,7 +43,9 @@ internal static class Program
     // game's, 2 when VR did not start, 3 when the session could not start, 4 when GRID crashed.
     private static int Launch(string[] args)
     {
-        var settings = LauncherSettings.Load();
+        LauncherSettings settings;
+        try { settings = LauncherSettings.Load(); }
+        catch (IOException) { return 3; }
         var vr = true;
         var game = settings.GameFolder ?? GameInstall.Detect();
         var runtime = settings.Runtime;
@@ -68,9 +70,9 @@ internal static class Program
         if (game is null) return 3;
         try
         {
+            // What the panel in the headset saved comes with the settings the next time (LauncherSettings.Load). They are
+            // not saved here: the launcher's window may be open too, and have changed them meanwhile.
             var result = GameSession.RunAsync(SessionRequest.From(settings, game, vr, runtime), new Progress<SessionProgress>()).GetAwaiter().GetResult();
-            // What the panel in the headset saved, as after a session from the window (not with --set).
-            if (!args.Contains("--set") && settings.MergePanel()) settings.Save();
             return result.VrProblem is not null ? 2 : result.Crash is not null ? 4 : result.ExitCode;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { return 3; }
@@ -94,18 +96,16 @@ internal static class Program
 
     private static int RecoverAll()
     {
-        if (!Directory.Exists(SessionJournal.Folder)) return 0;
-        var failed = 0;
-        foreach (var path in Directory.GetFiles(SessionJournal.Folder, "*.json"))
+        string? game = null;
+        try { game = LauncherSettings.Load().GameFolder; }
+        catch (IOException) { } // only for a journal that cannot be read
+        try
         {
-            try
-            {
-                var journal = JsonSerializer.Deserialize<SessionJournal>(File.ReadAllText(path));
-                if (journal is null || !GameSession.Recover(journal.Game, out var kept) || kept.Count == 0) continue;
-                ++failed; // left in place, and the journal kept
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { ++failed; }
+            GameSession.Recover(game, out _);
+            var left = SessionJournal.All(game);
+            return left.Count == 0 ? 0 : left.All(journal => journal.Away) ? 4 : 1;
         }
-        return failed == 0 ? 0 : 1;
+        catch (GameSession.StillRunningException) { return 2; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return 1; }
     }
 }

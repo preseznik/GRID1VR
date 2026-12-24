@@ -53,7 +53,7 @@ internal static class Cleanup
         var notes = new List<string>();
         Downloads(items);
         SessionLogs(items, everything);
-        Journals(items, notes);
+        Journals(game, items, notes);
         if (!everything && game is { Length: > 0 } && GameInstall.LooksLikeGame(game.Trim())) GameFolder(Path.GetFullPath(game.Trim()), items, notes);
         if (!everything) Shaders(items);
         return new(items, notes);
@@ -136,19 +136,16 @@ internal static class Cleanup
         return total;
     }
 
-    private static void Journals(List<CleanupItem> items, List<string> notes)
+    private static void Journals(string? game, List<CleanupItem> items, List<string> notes)
     {
-        if (!Directory.Exists(SessionJournal.Folder)) return;
-        foreach (var file in new DirectoryInfo(SessionJournal.Folder).EnumerateFiles("*.json").Where(Plain))
+        foreach (var journal in SessionJournal.All(game))
         {
-            SessionJournal? journal;
-            try { journal = System.Text.Json.JsonSerializer.Deserialize<SessionJournal>(File.ReadAllText(file.FullName)); }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { continue; }
-            if (journal?.Game is not { Length: > 0 } game || !string.Equals(SessionJournal.PathFor(game), file.FullName, StringComparison.OrdinalIgnoreCase)) continue;
-            if (GameInstall.LooksLikeGame(game))
-                notes.Add($"A session in {game} did not finish: click Restore original files with that folder chosen (cleanup leaves it alone).");
-            else
-                items.Add(new(CleanupKind.Journal, file.FullName, file.Length, $"The record of an unfinished session in {game}, which no longer has GRID in it: nothing is left to restore", true));
+            var file = new FileInfo(SessionJournal.PathFor(journal.Game));
+            if (!Plain(file)) continue;
+            if (journal.Away)
+                items.Add(new(CleanupKind.Journal, file.FullName, file.Length, $"The record of a session in {journal.Game} that did not finish. What it left is on a drive that is not connected: only if that is gone for good", false));
+            else if (!SessionJournal.Held(journal.Game))
+                notes.Add($"A session in {journal.Game} did not finish: click Restore original files (cleanup leaves it alone).");
         }
     }
 
@@ -158,11 +155,10 @@ internal static class Cleanup
         var proxy = Path.Combine(game, GameSession.ProxyName);
         if (File.Exists(proxy) && Plain(new FileInfo(proxy)))
         {
-            if (GameSession.ProxySource() is { } shipped && SameBytes(proxy, shipped))
-                items.Add(new(CleanupKind.Renderer, proxy, new FileInfo(proxy).Length,
-                    $"GRID 1 VR's renderer left in the game folder without a session (it stops the next launch)", true));
+            if (GameSession.IsOwn(proxy))
+                items.Add(new(CleanupKind.Renderer, proxy, new FileInfo(proxy).Length, "GRID 1 VR's renderer left in the game folder without a session", true));
             else
-                notes.Add($"{proxy} is not GRID 1 VR's (or is an older version's): cleanup leaves it. If it came from another mod, move it out before launching.");
+                notes.Add($"{proxy} is not GRID 1 VR's: cleanup leaves it. If it came from another mod, move it out before launching.");
         }
         var environment = Path.Combine(game, GameSession.EnvironmentFile);
         if (File.Exists(environment) && Plain(new FileInfo(environment)))
@@ -185,16 +181,6 @@ internal static class Cleanup
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
             }
         }
-    }
-
-    private static bool SameBytes(string a, string b)
-    {
-        try
-        {
-            if (new FileInfo(a).Length != new FileInfo(b).Length) return false;
-            return GameInstall.Sha256(a).Equals(GameInstall.Sha256(b), StringComparison.OrdinalIgnoreCase);
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
     }
 
     public sealed record Result(int Moved, long Bytes, List<string> Problems);

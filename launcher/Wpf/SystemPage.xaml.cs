@@ -19,6 +19,7 @@ internal sealed partial class SystemPage : SettingsPage
         Attach(shell);
         Bind(CheckAtStart, s => s.CheckUpdatesAtStartup, (s, v) => s.CheckUpdatesAtStartup = v);
         Bind(Experimental, s => s.ExperimentalUpdates, (s, v) => s.ExperimentalUpdates = v);
+        Bind(Diagnostics, s => s.Diagnostics, (s, v) => s.Diagnostics = v);
         Bind(ThemeChoice, themes, s => s.Theme, (s, v) => { s.Theme = v; Shell.ApplyTheme(); });
         Ui.Tip(ImportProfile, "Adds a profile from a file that was exported here.");
         Ui.Tip(ExportProfile, "Saves the chosen profile as a file, to share or to keep.");
@@ -65,8 +66,8 @@ internal sealed partial class SystemPage : SettingsPage
 
         ThemeSection.Summary = themes.FirstOrDefault(t => t.Id == value.Theme)?.Label ?? "";
         RestoreFiles.IsEnabled = now.CanRestore;
-        Ui.Set(RestoreText, now.CanRestore ? "The last session did not finish. This takes its files out of the game folder."
-            : now.Running || now.Starting ? "GRID runs from here. Its files are put back when it closes." : "The game folder is as it was. There is nothing to restore.");
+        Ui.Set(RestoreText, now.CanRestore ? "The last session did not finish. This puts back what it changed."
+            : now.Running || now.Starting || now.Game.Elsewhere is not null ? "GRID runs from here. Its files are put back when it closes." : "The game folder is as it was. There is nothing to restore.");
         CleanUp.IsEnabled = now.Idle && !cleaning;
         Defaults.IsEnabled = now.Idle;
     }

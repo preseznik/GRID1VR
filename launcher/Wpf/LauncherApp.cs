@@ -27,6 +27,8 @@ internal static class LauncherApp
         {
             var settings = LauncherSettings.Load();
             Theme.Chosen = settings.Theme;
+            var plain = Opening();
+            if (plain) RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
             var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
             Theme.Apply(app.Resources);
             var window = new ShellWindow(new Shell(settings));
@@ -37,7 +39,7 @@ internal static class LauncherApp
             try { return app.Run(window); }
             finally { waiting.Unregister(null); }
 
-            async void Start(object? sender, EventArgs e) { window.ContentRendered -= Start; await window.Shell.Start(); }
+            async void Start(object? sender, EventArgs e) { window.ContentRendered -= Start; Opened(plain); await window.Shell.Start(); }
         }
         catch (Exception error) when (!Debugger.IsAttached)
         {
@@ -47,13 +49,33 @@ internal static class LauncherApp
         }
     }
 
-    private static void Keep(Exception error)
+    // A graphics driver can end the launcher before its window is on the screen, with no error to catch. Only this
+    // file tells: it is there while the window opens. After such an end the window is drawn without the graphics
+    // card, until the next version.
+    internal static string OpeningFile => Path.Combine(AppData.Root, "launcher-opening.txt");
+    private const string Plain = "Drawn without the graphics card: ";
+    // Before the window is made: whether to draw it without the graphics card.
+    private static bool Opening()
     {
-        try
-        {
-            Directory.CreateDirectory(AppData.Root);
-            File.WriteAllText(ErrorFile, $"GRID 1 VR {Updates.CurrentVersion} {Updates.Commit}, {DateTime.Now:yyyy-MM-dd HH:mm:ss}, {Environment.OSVersion}\r\n\r\n{error}\r\n");
-        }
+        var text = "";
+        try { if (File.Exists(OpeningFile)) text = File.ReadAllText(OpeningFile); }
+        catch (Exception problem) when (problem is IOException or UnauthorizedAccessException) { }
+        Write(OpeningFile, "The window opens.");
+        return text.Length > 0 && (text == Plain + Updates.CurrentVersion || !text.StartsWith(Plain, StringComparison.Ordinal));
+    }
+    // It is on the screen.
+    private static void Opened(bool plain)
+    {
+        if (plain) { Write(OpeningFile, Plain + Updates.CurrentVersion); return; }
+        try { File.Delete(OpeningFile); }
+        catch (Exception problem) when (problem is IOException or UnauthorizedAccessException) { }
+    }
+
+    private static void Keep(Exception error) =>
+        Write(ErrorFile, $"GRID 1 VR {Updates.CurrentVersion} {Updates.Commit}, {DateTime.Now:yyyy-MM-dd HH:mm:ss}, {Environment.OSVersion}\r\n\r\n{error}\r\n");
+    private static void Write(string file, string text)
+    {
+        try { Directory.CreateDirectory(AppData.Root); File.WriteAllText(file, text); }
         catch (Exception problem) when (problem is IOException or UnauthorizedAccessException) { }
     }
 

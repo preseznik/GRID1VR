@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Net.Http;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -26,7 +27,15 @@ internal sealed record ReleaseVersion(int Major, int Minor, int Patch, string Pr
             if (value != 0) return value;
         if (Pre == other.Pre) return 0;
         if (Pre.Length == 0 || other.Pre.Length == 0) return Pre.Length == 0 ? 1 : -1;
-        return string.CompareOrdinal(Pre, other.Pre);
+        // Part by part: beta.10 comes after beta.9, numbers before words, and the shorter one first.
+        var (mine, theirs) = (Pre.Split('.'), other.Pre.Split('.'));
+        static int? Number(string part) => int.TryParse(part, NumberStyles.None, CultureInfo.InvariantCulture, out var number) ? number : null;
+        foreach (var (one, two) in mine.Zip(theirs))
+        {
+            var order = (Number(one), Number(two)) switch { ({ } a, { } b) => a.CompareTo(b), ({ }, null) => -1, (null, { }) => 1, _ => string.CompareOrdinal(one, two) };
+            if (order != 0) return order;
+        }
+        return mine.Length.CompareTo(theirs.Length);
     }
 }
 

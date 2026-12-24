@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Interop;
 
 namespace GRID1VR.Wpf;
 
@@ -41,6 +42,13 @@ internal abstract class DialogView : UserControl
     }
     protected void Finish() => Finished?.Invoke();
 
+    // Its window, 0 while there is none.
+    protected nint Handle { get; private set; }
+    // The window is there; it came to the front or is no longer there; it is gone.
+    internal virtual void Opened() { }
+    internal virtual void Front(bool now) { }
+    internal virtual void Closed() { }
+
     public void Show(DependencyObject over)
     {
         var owner = Window.GetWindow(over);
@@ -50,8 +58,19 @@ internal abstract class DialogView : UserControl
             WindowStartupLocation = owner is null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner, MaxHeight = SystemParameters.WorkArea.Height,
         };
         window.SetResourceReference(BackgroundProperty, "Surface");
-        window.SourceInitialized += (_, _) => Theme.TitleBar(window);
-        window.ContentRendered += (_, _) => First?.Focus();
+        var opened = false;
+        window.SourceInitialized += (_, _) => { Theme.TitleBar(window); Handle = new WindowInteropHelper(window).Handle; };
+        window.ContentRendered += (_, _) =>
+        {
+            First?.Focus();
+            if (opened) return;
+            opened = true;
+            Opened();
+            Front(window.IsActive);
+        };
+        window.Activated += (_, _) => { if (opened) Front(true); };
+        window.Deactivated += (_, _) => { if (opened) Front(false); };
+        window.Closed += (_, _) => Closed();
         Finished += window.Close;
         window.ShowDialog();
     }

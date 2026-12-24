@@ -1,6 +1,8 @@
 #include "common.h"
+#include "game_files.h"
 #include <MinHook.h>
 #include <shlobj.h>
+#include <algorithm>
 #include <cstdio>
 
 // Test builds only (CMake option GRID1VR_TEST_HOOKS). Installed from DllMain, before the game's own
@@ -11,6 +13,8 @@
 //                                    desktop's foreground; the game itself is told it is active. It
 //                                    makes no sound (OpenAL's listener turned down here, the films in
 //                                    startup_movies.cpp).
+//   GRID1VR_TEST_GAIN=0.01           what is left of the sound then, for a recording of it (tests\runs.ps1 sound).
+//   GRID1VR_FILE_TRACE=1             what GRID reads and writes from its first moment on (game_files.cpp).
 namespace grid1vr::test_sandbox {
 namespace {
 
@@ -60,10 +64,11 @@ using ListenerFn = void(__cdecl*)(int, float);
 using MakeCurrentFn = char(__cdecl*)(void*);
 ListenerFn realListener{};
 MakeCurrentFn realMakeCurrent{};
-void __cdecl HookListener(int parameter, float value) { realListener(parameter, parameter == kGain ? 0.0f : value); }
+float left = 0;
+void __cdecl HookListener(int parameter, float value) { realListener(parameter, parameter == kGain ? value * left : value); }
 char __cdecl HookMakeCurrent(void* context) {
     const char result = realMakeCurrent(context);
-    if(result && context) realListener(kGain, 0.0f);
+    if(result && context) realListener(kGain, left);
     return result;
 }
 
@@ -80,6 +85,7 @@ void Install() noexcept {
     const bool quiet = GetEnvironmentVariableW(L"GRID1VR_TEST_QUIET", flag, 4) && flag[0] == L'1';
     if(!folder && !quiet) return;
     MH_Initialize();
+    game_files::Trace();
     bool ok = !folder || HookApi(L"shell32.dll", "SHGetFolderPathA", &HookFolderPath, &realFolderPath);
     // Without its own Documents folder a test must not run: it would write into the player's saves.
     if(!ok) TerminateProcess(GetCurrentProcess(), 0x7E57);
@@ -87,6 +93,8 @@ void Install() noexcept {
         ok = HookApi(L"user32.dll", "SetForegroundWindow", &HookForeground, &realForeground) &
              HookApi(L"user32.dll", "BringWindowToTop", &HookToTop, &realToTop) & HookApi(L"user32.dll", "ShowWindow", &HookShow, &realShow) &
              HookApi(L"user32.dll", "CreateWindowExA", &HookCreateWindow, &realCreateWindow);
+    wchar_t gain[16]{};
+    if(GetEnvironmentVariableW(L"GRID1VR_TEST_GAIN", gain, 16)) left = std::clamp(float(_wtof(gain)), 0.0f, 0.05f);
     // Loaded with the game (one of its own imports); the stand-in has none.
     if(quiet && GetModuleHandleW(L"OpenAL32.dll") && HookApi(L"OpenAL32.dll", "alListenerf", &HookListener, &realListener))
         HookApi(L"OpenAL32.dll", "alcMakeContextCurrent", &HookMakeCurrent, &realMakeCurrent);

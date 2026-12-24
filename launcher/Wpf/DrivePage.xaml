@@ -9,6 +9,24 @@
       <DockPanel Margin="0,12,0,0"><g:Lamp x:Name="GameLamp" DockPanel.Dock="Left" VerticalAlignment="Top" Margin="0,2,10,0"/><TextBlock x:Name="GameText" Style="{DynamicResource Text}"/></DockPanel>
       <Button x:Name="OpenFolder" Style="{DynamicResource Link}" Margin="26,4,0,0" Content="Open the folder" Click="OpenFolderClick"/>
     </StackPanel></g:Section>
+    <g:Section x:Name="StartSection" Header="Where GRID starts"><StackPanel>
+      <g:Segments x:Name="Start" AutomationProperties.Name="Where GRID starts"/>
+      <TextBlock x:Name="StartText" Style="{DynamicResource Hint}" Margin="0,10,0,0"/>
+      <StackPanel x:Name="RacePart" Margin="0,16,0,0">
+        <g:Columns MinColumn="250">
+          <StackPanel><TextBlock Style="{DynamicResource Field}" Text="Discipline"/><ComboBox x:Name="RaceKind" AutomationProperties.Name="Discipline"/></StackPanel>
+          <StackPanel><TextBlock Style="{DynamicResource Field}" Text="Car"/><ComboBox x:Name="RaceCar" AutomationProperties.Name="Car"/></StackPanel>
+          <StackPanel><TextBlock Style="{DynamicResource Field}" Text="Track"/><ComboBox x:Name="RaceTrack" AutomationProperties.Name="Track"/></StackPanel>
+          <StackPanel><TextBlock Style="{DynamicResource Field}" Text="Route"/><ComboBox x:Name="RaceRoute" AutomationProperties.Name="Route"/></StackPanel>
+          <g:SliderField x:Name="RaceLaps" Label="Laps" Minimum="1" Maximum="50" Step="1"/>
+          <StackPanel x:Name="RaceTimePart"><TextBlock Style="{DynamicResource Field}" Text="Time"/><ComboBox x:Name="RaceTime" AutomationProperties.Name="Time"/></StackPanel>
+          <g:SliderField x:Name="RaceOpponents" Label="Opponents" Minimum="0" Maximum="11" Step="1"/>
+          <StackPanel><TextBlock Style="{DynamicResource Field}" Text="Difficulty"/><ComboBox x:Name="RaceDifficulty" AutomationProperties.Name="Difficulty"/></StackPanel>
+          <StackPanel><TextBlock Style="{DynamicResource Field}" Text="Livery"/><ComboBox x:Name="RaceLivery" AutomationProperties.Name="Livery"/></StackPanel>
+        </g:Columns>
+        <TextBlock x:Name="RaceMore" Style="{DynamicResource Hint}" Margin="0,14,0,0" Text="Race Day has more cars and disciplines, which open up with the licences you earn in GRID's career."/>
+      </StackPanel>
+    </StackPanel></g:Section>
     <g:Section x:Name="KeysSection" Header="In the headset"><StackPanel>
       <ItemsControl x:Name="KeyList" Focusable="False">
         <ItemsControl.ItemTemplate><DataTemplate>
@@ -22,7 +40,7 @@
     </StackPanel></g:Section>
     <g:Section x:Name="RunSection" Header="While GRID runs"><StackPanel>
       <g:Option x:Name="SkipIntro" Content="Skip the intro film" Note="GRID opens on its title screen sooner. The films before the events still play."/>
-      <g:Option x:Name="BackgroundPlay" Content="Keep going behind other windows" Note="A VR dashboard, a chat or this launcher in front does not stop the race, the sound or your wheel. The keyboard drives GRID only while it is in front." Margin="0"/>
+      <g:Option x:Name="BackgroundPlay" Content="Keep going behind other windows" Note="A VR dashboard, a chat or this launcher in front does not stop the race, the sound or your wheel. The keyboard drives GRID only while it is in front. In fullscreen on the monitor GRID still pauses." Margin="0"/>
     </StackPanel></g:Section>
     <g:Section x:Name="MonitorSection" Header="On the monitor" Closed="True"><StackPanel>
       <TextBlock Style="{DynamicResource Hint}" Margin="0,0,0,16" Text="For Launch on the monitor. What you choose here is written into GRID's own settings and stays there. A VR session has its own under Graphics and puts these back."/>

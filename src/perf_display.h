@@ -34,6 +34,12 @@ double GpuMs() noexcept;
 void OnFrameEnd(IDirect3DDevice9* device) noexcept;
 void OnFrameStart(IDirect3DDevice9* device) noexcept;
 
+// Where a frame in 3D has got to: it begins with what GRID draws once for both eyes. The card's time for
+// each part, measured with the whole frame's; false while there is none.
+enum Part { Shared, FirstEye, SecondEye, After, kParts };
+void Begin(Part part) noexcept;
+bool GpuParts(double (&ms)[kParts]) noexcept;
+
 // Paints the display into pixels (kWidth x kHeight, 32-bit premultiplied BGRA).
 bool Paint(BYTE* pixels, const Stats& stats) noexcept;
 

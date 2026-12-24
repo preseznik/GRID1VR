@@ -48,11 +48,10 @@ function JournalPath([string]$folder) {
 }
 # A session that never finished: the renderer in the game folder, and the record of it.
 $proxy = Join-Path $game 'd3d9.dll'
-function Leave-Session([string]$recordedHash = '') {
+function Leave-Session {
     Copy-Item -LiteralPath (Join-Path $Stage 'renderer\d3d9.dll') -Destination $proxy -Force
-    if (!$recordedHash) { $recordedHash = Sha $proxy }
     Put (JournalPath $game) (@{ Game = $game; StartedUtc = '2026-01-01T00:00:00Z'; Vr = $true; LogFolder = (Join-Path $logs 'none')
-        Files = @(@{ Relative = 'd3d9.dll'; Sha256 = $recordedHash }); Settings = @{} } | ConvertTo-Json -Depth 4)
+        Files = @(@{ Relative = 'd3d9.dll'; Sha256 = Sha $proxy }); Settings = @{} } | ConvertTo-Json -Depth 4)
 }
 Put (Join-Path $game 'grid.exe') 'not the game'
 Put (Join-Path $game 'system\hardware_settings_options.xml') '<hardware_settings_options/>'
@@ -90,8 +89,6 @@ try {
     Put (Join-Path $runs[6] 'GRID-1234.dmp') 'dump'
     Copy-Item -LiteralPath (Join-Path $app 'renderer\d3d9.dll') -Destination $proxy
     Put (Join-Path $game 'GRID1VR_Session.env') 'left by a session'
-    $staleJournal = JournalPath $gone
-    Put $staleJournal (@{ Game = $gone; StartedUtc = '2026-01-01T00:00:00Z'; Vr = $true; LogFolder = ''; Files = @(); Settings = @{} } | ConvertTo-Json)
     $planFile = Join-Path $work 'cleanup-plan.txt'
     $code = Run $exe @('--cleanup-plan', "`"$planFile`"", "`"$game`"")
     $plan = @(Get-Content -LiteralPath $planFile -ErrorAction SilentlyContinue)
@@ -100,7 +97,7 @@ try {
     $runFile = Join-Path $work 'cleanup-run.txt'
     $code = Run $exe @('--cleanup-run', "`"$runFile`"", "`"$game`"")
     Check 'clean up runs' ($code -eq 0) "(exit code ${code}: $(Get-Content -LiteralPath $runFile -Tail 3 -ErrorAction SilentlyContinue))"
-    foreach ($path in $old, "$old.sha256", $part, $runs[0], $runs[1], $staleJournal, $proxy, (Join-Path $game 'GRID1VR_Session.env')) {
+    foreach ($path in $old, "$old.sha256", $part, $runs[0], $runs[1], $proxy, (Join-Path $game 'GRID1VR_Session.env')) {
         Check "clean up removed $($path.Substring($work.Length + 1))" (!(Test-Path -LiteralPath $path))
     }
     foreach ($path in $edited, $newer, $mine, $runs[2], $runs[6], (Join-Path $runs[6] 'GRID-1234.dmp'), (Join-Path $logs 'screenshots')) {
@@ -110,18 +107,21 @@ try {
 
     # Updates.
     $update = Build-Setup '99.0.0' 'check-update'
-    Leave-Session ('0' * 64) # the renderer changed since the session wrote it: it cannot be put back unasked
+    Leave-Session
     Put (Join-Path $app 'README.md') 'as before the update'
-    $code = Install $update
+    $held = [IO.File]::Open($proxy, 'Open', 'Read', 'Read') # in use, so it cannot be taken out
+    try { $code = Install $update } finally { $held.Dispose() }
     Check 'an update stops when a session cannot be put back' ($code -ne 0 -and (Get-Content -LiteralPath (Join-Path $app 'README.md') -Raw) -eq 'as before the update') "(exit code $code)"
-    Check 'and leaves the changed file where it was' ((Test-Path -LiteralPath $proxy) -and (Test-Path -LiteralPath (JournalPath $game)))
+    Check 'and leaves the file and the record of it where they were' ((Test-Path -LiteralPath $proxy) -and (Test-Path -LiteralPath (JournalPath $game)))
     $mutex = [Threading.Mutex]::new($false, 'GRID1VR.Launcher')
     try { $code = Install $update } finally { $mutex.Dispose() }
     Check 'an update stops while the launcher is open' ($code -ne 0 -and (Get-Content -LiteralPath (Join-Path $app 'README.md') -Raw) -eq 'as before the update') "(exit code $code)"
     Leave-Session
+    # And one in a folder that is gone since.
+    Put (JournalPath $gone) (@{ Game = $gone; StartedUtc = '2026-01-01T00:00:00Z'; Vr = $true; LogFolder = ''; Files = @(@{ Relative = 'd3d9.dll'; Sha256 = '0' * 64 }); Settings = @{} } | ConvertTo-Json -Depth 4)
     $code = Install $update
     Check 'an update installs' ($code -eq 0) "(exit code $code)"
-    Check 'and first puts an unfinished session back' (!(Test-Path -LiteralPath $proxy) -and !(Test-Path -LiteralPath (JournalPath $game)))
+    Check 'and first puts unfinished sessions back' (!(Test-Path -LiteralPath $proxy) -and @(Get-ChildItem -LiteralPath $sessions -File).Count -eq 0)
     Check-Files 'after the update'
     Check-Own 'after the update'
 
@@ -131,10 +131,21 @@ try {
     Check 'it removes every session log' (@(Get-ChildItem -LiteralPath $logs -Directory | Where-Object Name -match '^\d{8}-\d{6}-(vr|flat)$').Count -eq 0)
     foreach ($path in $edited, $newer, $mine, (Join-Path $logs 'screenshots')) { Check "it kept $($path.Substring($work.Length + 1))" (Test-Path -LiteralPath $path) }
 
-    # Uninstalling with a session unfinished. unins000.exe runs a copy of itself: wait for the folder.
+    # Uninstalling when the launcher is not there any more, or does not start.
+    function Uninstall {
+        $code = Run (Join-Path $app 'unins000.exe') @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+        for ($i = 0; $i -lt 60 -and (Test-Path -LiteralPath $app); $i++) { Start-Sleep -Milliseconds 250 } # it runs a copy of itself: wait for the folder
+        $code
+    }
+    Remove-Item -LiteralPath $exe
+    $code = Uninstall
+    Check 'uninstalled without GRID1VR.exe' ($code -eq 0 -and !(Test-Path -LiteralPath $app)) "(exit code $code)"
+    $code = Install (Join-Path $work 'check-setup.exe')
+    Check 'installed again' ($code -eq 0 -and (Test-Path -LiteralPath $exe)) "(exit code $code)"
+
+    # Uninstalling with a session unfinished.
     Leave-Session
-    $code = Run (Join-Path $app 'unins000.exe') @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
-    for ($i = 0; $i -lt 60 -and (Test-Path -LiteralPath $app); $i++) { Start-Sleep -Milliseconds 250 }
+    $code = Uninstall
     $uninstalled = !(Test-Path -LiteralPath $exe)
     Check 'uninstalled, with nothing left behind' ($code -eq 0 -and !(Test-Path -LiteralPath $app)) "(exit code $code; left: $((Get-ChildItem -LiteralPath $app -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object Name) -join ', '))"
     Check 'and first put an unfinished session back' (!(Test-Path -LiteralPath $proxy) -and !(Test-Path -LiteralPath (JournalPath $game)))

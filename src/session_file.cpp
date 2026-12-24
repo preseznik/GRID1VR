@@ -40,11 +40,44 @@ bool LauncherRunning(const wchar_t* pidText) {
     return name && _wcsicmp(name + 1, L"GRID1VR.exe") == 0;
 }
 
-} // namespace
+// Lines NAME=VALUE of a UTF-16 file, in memory that stays.
+struct Lines {
+    static constexpr int kMost = 96;
+    wchar_t text[8192];
+    wchar_t* names[kMost];
+    wchar_t* values[kMost];
+    int count = 0;
 
-bool SessionFromFile() noexcept { return fromFile; }
+    bool Read(const wchar_t* path) {
+        HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+        if(file == INVALID_HANDLE_VALUE) return false;
+        DWORD read = 0;
+        const BOOL ok = ReadFile(file, text, sizeof text - sizeof(wchar_t), &read, nullptr);
+        CloseHandle(file);
+        if(!ok || read < 2 || read % 2 || read >= sizeof text - sizeof(wchar_t)) return false; // unreadable or too long
+        text[read / 2] = 0;
+        wchar_t* cursor = text[0] == 0xFEFF ? text + 1 : text;
+        while(*cursor && count < kMost) { // split in place
+            wchar_t* line = cursor;
+            wchar_t* next = wcschr(cursor, L'\n');
+            if(next) { *next = 0; cursor = next + 1; }
+            else cursor += wcslen(cursor);
+            if(wchar_t* cr = wcschr(line, L'\r')) *cr = 0;
+            wchar_t* equals = wcschr(line, L'=');
+            if(!equals || equals == line) continue;
+            *equals = 0;
+            if(!Allowed(line)) continue;
+            names[count] = line;
+            values[count++] = equals + 1;
+        }
+        return true;
+    }
+    void Set() const {
+        for(int i = 0; i < count; ++i) SetEnvironmentVariableW(names[i], values[i]);
+    }
+};
 
-void LoadSessionFile() noexcept {
+void LoadSession() {
     wchar_t probe[4]{};
     if(GetEnvironmentVariableW(L"GRID1VR_ACTIVE", probe, 4)) return; // started by the launcher itself
     wchar_t path[MAX_PATH + 32]{};
@@ -52,38 +85,29 @@ void LoadSessionFile() noexcept {
     wchar_t* slash = length && length < MAX_PATH ? wcsrchr(path, L'\\') : nullptr;
     if(!slash) return;
     wcscpy_s(slash + 1, _countof(path) - static_cast<size_t>(slash + 1 - path), L"GRID1VR_Session.env");
-    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
-    if(file == INVALID_HANDLE_VALUE) return;
-    static wchar_t text[8192];
-    DWORD read = 0;
-    const BOOL ok = ReadFile(file, text, sizeof text - sizeof(wchar_t), &read, nullptr);
-    CloseHandle(file);
-    if(!ok || read < 2 || read % 2 || read >= sizeof text - sizeof(wchar_t)) return; // unreadable or too long
-    text[read / 2] = 0;
-    wchar_t* cursor = text[0] == 0xFEFF ? text + 1 : text;
-
-    // Split into NAME=VALUE lines in place; the launcher that wrote them must still be running.
-    wchar_t* names[96]{};
-    wchar_t* values[96]{};
-    int count = 0;
-    bool launcher = false;
-    while(*cursor && count < 96) {
-        wchar_t* line = cursor;
-        wchar_t* next = wcschr(cursor, L'\n');
-        if(next) { *next = 0; cursor = next + 1; }
-        else cursor += wcslen(cursor);
-        if(wchar_t* cr = wcschr(line, L'\r')) *cr = 0;
-        wchar_t* equals = wcschr(line, L'=');
-        if(!equals || equals == line) continue;
-        *equals = 0;
-        if(!Allowed(line)) continue;
-        if(wcscmp(line, L"GRID1VR_SUPERVISOR") == 0) launcher = LauncherRunning(equals + 1);
-        names[count] = line;
-        values[count++] = equals + 1;
-    }
+    static Lines lines;
+    if(!lines.Read(path)) return;
+    bool launcher = false; // the one that wrote them must still be running
+    for(int i = 0; i < lines.count; ++i)
+        if(wcscmp(lines.names[i], L"GRID1VR_SUPERVISOR") == 0) launcher = LauncherRunning(lines.values[i]);
     if(!launcher) return;
-    for(int i = 0; i < count; ++i) SetEnvironmentVariableW(names[i], values[i]);
+    lines.Set();
     fromFile = true;
+}
+
+} // namespace
+
+bool SessionFromFile() noexcept { return fromFile; }
+
+void LoadSessionFile() noexcept {
+    LoadSession();
+#ifdef GRID1VR_TEST_HOOKS
+    // A test with the real launcher, which knows nothing of the test's settings: test.env in its data folder.
+    wchar_t path[MAX_PATH + 16]{};
+    const DWORD length = GetEnvironmentVariableW(L"GRID1VR_DATA_DIR", path, MAX_PATH);
+    static Lines test;
+    if(length && length < MAX_PATH && wcscat_s(path, L"\\test.env") == 0 && test.Read(path)) test.Set();
+#endif
 }
 
 } // namespace grid1vr

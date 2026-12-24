@@ -19,7 +19,7 @@ foreach ($file in $zip, $setup, $sums) { if (Test-Path -LiteralPath $file) { Pas
 if ($failures) { exit 1 }
 
 # Every file a package may hold.
-$expected = @('GRID1VR.exe', 'renderer/d3d9.dll', 'README.md', 'CHANGELOG.md') +
+$expected = @('GRID1VR.exe', 'driving_input.dll', 'renderer/d3d9.dll', 'README.md', 'CHANGELOG.md') +
     @(Get-ChildItem -LiteralPath (Join-Path $root 'licenses') -File | ForEach-Object { "licenses/$($_.Name)" })
 $needed = 'THIRD-PARTY-NOTICES.txt', 'MinHook-LICENSE.txt', 'OpenXR-SDK-LICENSE-Apache-2.0.txt', 'jsoncpp-LICENSE.txt', 'dotnet-LICENSE.txt', 'dotnet-THIRD-PARTY-NOTICES.txt'
 foreach ($name in $needed) { if ($expected -notcontains "licenses/$name") { Fail "licenses lacks $name" } }
@@ -53,6 +53,11 @@ try {
         if ([BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 0x3C) + 4) -eq 0x14C) { Pass 'renderer is 32-bit' } else { Fail 'renderer is not 32-bit' }
         if ($narrow -match "GRID1VR renderer %s" -and $narrow.Contains($version)) { Pass "renderer is $version" } else { Fail "renderer does not say it is $version" }
         if ($place = Named $bytes) { Fail "the renderer names $place" } else { Pass "renderer names no folder of this PC" }
+    }
+    if ($files['driving_input.dll']) {
+        $bytes = Bytes $files['driving_input.dll']
+        if ([BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 0x3C) + 4) -eq 0x8664) { Pass 'driving_input.dll is 64-bit, as the launcher' } else { Fail 'driving_input.dll is not 64-bit' }
+        if ($place = Named $bytes) { Fail "driving_input.dll names $place" } else { Pass 'driving_input.dll names no folder of this PC' }
     }
     if ($files['CHANGELOG.md']) {
         $text = [Text.Encoding]::UTF8.GetString((Bytes $files['CHANGELOG.md']))

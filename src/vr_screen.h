@@ -1,5 +1,6 @@
 #pragma once
 #include "common.h"
+#include "hud_place.h"
 
 // OpenXR output for the game.
 //
@@ -30,13 +31,23 @@ bool EyeSize(UINT& width, UINT& height) noexcept;
 
 // Game thread, inside the Present hook, before the real Present.
 void OnPresent(IDirect3DDevice9* device) noexcept;
-// After OnPresent: the image VR showed this frame (the left eye's, or the menu screen's; not
-// antialiased), or null. Valid until the next OnPresent.
-IDirect3DSurface9* MirrorImage() noexcept;
+// After OnPresent: what VR showed this frame, for the game's window (none of it antialiased; all null when
+// it showed nothing, but for the shape). Valid until the next OnPresent.
+struct Shown {
+    IDirect3DTexture9* eyes[2]{};  // a race in 3D: left, right
+    float level{};                 // how far down their pictures looks straight ahead: 0 the top, 1 the bottom
+    IDirect3DTexture9* hud{};      // the race HUD that lies over them, if there is one
+    IDirect3DTexture9* screen{};   // or the menu screen's picture
+    float shape{};                 // how much wider than high the HUD and the menu screen are meant to look
+    explicit operator bool() const noexcept { return eyes[0] || screen; }
+};
+const Shown& ShownNow() noexcept;
 // The graphics card VR renders on (the runtime's adapter), empty before VR starts.
 const wchar_t* AdapterName() noexcept;
 // VR is set up and not ended (its images come, or will).
 bool Live() noexcept;
+// After OnPresent: the headset sets the pace of the game's frames, by the wait for the one that begins now.
+bool Paces() noexcept;
 
 // One eye of the frame being rendered.
 struct Eye {
@@ -54,16 +65,27 @@ struct Eye {
 };
 
 // Game thread, before the main scene renders: true if this frame should be drawn in stereo, with
-// both eyes filled in. Recentres on the first stereo frame after a mono one.
+// both eyes filled in.
 bool GetStereoEyes(IDirect3DDevice9* device, Eye (&eyes)[2]) noexcept;
+
+// The next stereo frame puts the cockpit's middle where the head is then: for a new race. Back from the
+// flat screen (a pause, another camera) the cockpit is where it was.
+void RecenterNext() noexcept;
 
 // Both eyes were drawn this frame: submit them as a projection layer at the next Present.
 void MarkStereoFrame() noexcept;
+// In the place of drawing the eyes this frame: the last ones, which were shown in the frame before, are
+// shown once more, where the head was then. False when they are not there any more.
+bool RepeatStereoFrame() noexcept;
+// The same for the flat screen: it stays as it is, whatever the game draws this frame.
+void RepeatScreen() noexcept;
 
 // The race HUD's own image (width x height, alpha kept), shown as a panel in the cockpit over the
 // eyes of a stereo frame once MarkHudFrame is called for it. Null if it cannot be made.
 IDirect3DSurface9* HudTarget(IDirect3DDevice9* device, UINT width, UINT height) noexcept;
 void MarkHudFrame() noexcept;
+// Where that panel is now.
+HudPlace HudNow() noexcept;
 
 // Before IDirect3DDevice9::Reset: releases the D3DPOOL_DEFAULT resources this module owns.
 void OnReset() noexcept;

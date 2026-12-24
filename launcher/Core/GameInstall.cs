@@ -1,11 +1,13 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
 
 namespace GRID1VR;
 
-// Steam: started through SteamStub, which needs Steam running and the app id (GameSession.Stage).
+// Steam: wrapped in SteamStub, which needs Steam running (GameSession.RunAsync).
 internal sealed record GameBuild(string Name, bool Steam);
 
 // A Race Driver: GRID folder: where grid.exe is, and whether it is a build the renderer knows.
@@ -26,9 +28,13 @@ internal static class GameInstall
     public static bool LooksLikeGame(string? folder) =>
         !string.IsNullOrWhiteSpace(folder) && File.Exists(ExePath(folder)) && File.Exists(Path.Combine(folder, GraphicsQuality.OptionsRelative));
 
-    // Installed by Steam here: beside the library's record of the game (an unknown build may still go through Steam).
-    public static bool InSteamLibrary(string folder) =>
-        Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(folder).TrimEnd('\\'))) is { } apps && File.Exists(Path.Combine(apps, $"appmanifest_{SteamAppId}.acf"));
+    // The folder Steam starts GRID from, by the library's own record of the game. It may be chosen under another name for it.
+    public static bool InSteamLibrary(string folder) => Recorded(Path.GetFullPath(folder)) || Recorded(Real(folder));
+    private static bool Recorded(string folder)
+    {
+        var full = folder.TrimEnd('\\');
+        return Path.GetDirectoryName(Path.GetDirectoryName(full)) is { } apps && Path.GetFileName(full).Equals(SteamFolderName(Path.Combine(apps, $"appmanifest_{SteamAppId}.acf")), StringComparison.OrdinalIgnoreCase);
+    }
 
     // Folders worth trying when nothing was saved yet.
     public static IEnumerable<string> Candidates()
@@ -114,20 +120,94 @@ internal static class GameInstall
     public static int? RunningProcess(string folder, int except = -1)
     {
         var exe = Path.GetFullPath(ExePath(folder));
+        string? real = null;
         foreach (var process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(ExeName)))
-        {
             using (process)
             {
-                try
-                {
-                    if (process.Id != except && string.Equals(process.MainModule?.FileName, exe, StringComparison.OrdinalIgnoreCase)) return process.Id;
-                }
-                catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException)
-                {
-                    if (process.Id != except) return 0; // cannot tell: assume it is ours
-                }
+                if (process.Id == except || PathOf(process.Id) is not { } path) continue;
+                if (path.Length == 0) return 0; // cannot tell: assume it is ours
+                if (path.Equals(exe, StringComparison.OrdinalIgnoreCase) || path.Equals(real ??= Real(exe), StringComparison.OrdinalIgnoreCase)) return process.Id;
             }
-        }
         return null;
     }
+
+    // Another GRID running from this folder than the one that has ended, or null when none comes up in time.
+    public static async Task<RunningGame?> NextCopy(string folder, int ended, TimeSpan wait, CancellationToken cancel = default)
+    {
+        for (var clock = Stopwatch.StartNew(); ; await Task.Delay(100, CancellationToken.None))
+        {
+            if (RunningProcess(folder, except: ended) is > 0 and { } id && RunningGame.Of(id) is { } copy) return copy;
+            if (clock.Elapsed > wait || cancel.IsCancellationRequested) return null;
+        }
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern SafeFileHandle CreateFileW(string name, uint access, FileShare share, nint security, FileMode mode, uint flags, nint template);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern int GetFinalPathNameByHandleW(SafeFileHandle file, [Out] char[] path, int length, uint flags);
+
+    // Where a file or folder really is, when its path goes through a junction, a link or a drive letter made with subst:
+    // Windows names a running program so. The path itself when Windows does not say.
+    internal static string Real(string path)
+    {
+        using var file = CreateFileW(path, 0, FileShare.ReadWrite | FileShare.Delete, 0, FileMode.Open, 0x02000000 /* backup semantics: folders too */, 0);
+        if (file.IsInvalid) return path;
+        var name = new char[1024];
+        var length = GetFinalPathNameByHandleW(file, name, name.Length, 0);
+        if (length <= 0 || length >= name.Length) return path;
+        var real = new string(name, 0, length);
+        return real.StartsWith(@"\\?\UNC\", StringComparison.Ordinal) ? @"\\" + real[8..] : real.StartsWith(@"\\?\", StringComparison.Ordinal) ? real[4..] : real;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)] internal static extern SafeProcessHandle OpenProcess(uint access, bool inherit, int id);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern bool QueryFullProcessImageNameW(SafeProcessHandle process, uint flags, [Out] char[] path, ref int length);
+
+    // A program's path: null when it has ended, "" when Windows does not say. Unlike .NET's MainModule
+    // this also knows one that is only just starting, or that runs as administrator.
+    internal static string? PathOf(int id)
+    {
+        using var process = OpenProcess(0x1000 /* query limited information */, false, id);
+        if (process.IsInvalid) return Marshal.GetLastPInvokeError() == 87 ? null : "";
+        var path = new char[1024];
+        var length = path.Length;
+        return QueryFullProcessImageNameW(process, 0, path, ref length) ? new string(path, 0, length) : "";
+    }
+}
+
+// A GRID that was started: by the launcher, by Steam or by itself. .NET waits for a program with every right to it, which
+// Windows does not give for one that runs as administrator; these two it does.
+internal sealed class RunningGame : IDisposable
+{
+    private readonly SafeProcessHandle handle;
+    private RunningGame(int id, SafeProcessHandle handle) => (Id, this.handle) = (id, handle);
+    public int Id { get; }
+
+    // Null when it has ended.
+    public static RunningGame? Of(int id)
+    {
+        var handle = GameInstall.OpenProcess(0x101000 /* synchronize, query limited information */, false, id);
+        if (!handle.IsInvalid) return new(id, handle);
+        handle.Dispose();
+        return null;
+    }
+
+    private sealed class End : WaitHandle
+    {
+        public End(SafeProcessHandle process) => SafeWaitHandle = new(process.DangerousGetHandle(), false);
+    }
+    public Task Ended()
+    {
+        var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ThreadPool.RegisterWaitForSingleObject(new End(handle), (_, _) => ended.SetResult(), null, Timeout.Infinite, true);
+        return ended.Task;
+    }
+
+    [DllImport("kernel32.dll")] private static extern bool GetExitCodeProcess(SafeProcessHandle process, out int code);
+    // Once it has ended; 0 when Windows does not say.
+    public int ExitCode => GetExitCodeProcess(handle, out var code) ? code : 0;
+
+    public void Kill()
+    {
+        using var process = Process.GetProcessById(Id);
+        process.Kill();
+    }
+    public void Dispose() => handle.Dispose();
 }

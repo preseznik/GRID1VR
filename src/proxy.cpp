@@ -1,10 +1,25 @@
 #include "common.h"
+#include "code_check.h"
+#include "desktop_change.h"
+#include "device_buttons.h"
+#include "game_files.h"
+#include "head_sound.h"
 #include "vr_screen.h"
 #include "stereo.h"
+#include "memory_watch.h"
+#include "name_tags.h"
+#include "own_controls.h"
+#include "particles.h"
+#include "wheel_input.h"
+#include "quit_watch.h"
+#include "race_start.h"
+#include "race_task.h"
+#include "wheel_rotation.h"
 #include "renderer_version.h"
 #include <MinHook.h>
 #include <d3d9on12.h>
 #include <filesystem>
+#include <intrin.h>
 #include <mutex>
 
 // GRID1VR d3d9.dll proxy. Every export of the 32-bit system d3d9.dll is forwarded; only
@@ -16,6 +31,7 @@
 
 #ifdef GRID1VR_TEST_HOOKS
 namespace grid1vr::test_pad { void Install() noexcept; }
+namespace grid1vr::test_wheel { void Install() noexcept; }
 namespace grid1vr::test_sandbox { void Install() noexcept; }
 #endif
 namespace grid1vr::input { bool Install() noexcept; bool InstallPad() noexcept; }
@@ -26,6 +42,11 @@ namespace grid1vr::picture_effects { void Install() noexcept; }
 namespace grid1vr::hud_parts { void Install() noexcept; }
 namespace grid1vr::ffb_scale { void Install() noexcept; }
 namespace grid1vr::pad_rumble { void Install() noexcept; }
+namespace grid1vr::eye_resolution { void Install() noexcept; }
+namespace grid1vr::race_pause { void Install() noexcept; }
+namespace grid1vr::game_memory { void Install() noexcept; }
+namespace grid1vr::driver_cache { void Install() noexcept; }
+namespace grid1vr::cockpit_start { void Install() noexcept; }
 
 static HMODULE RealModule() {
     // Resolved by absolute path only, never from the game folder, outside the loader lock.
@@ -53,12 +74,36 @@ static FARPROC RealOrdinal(unsigned short ordinal) {
     return proc;
 }
 
+// The addresses in the game's code on a stack: where it was called from, with some left over from
+// earlier calls in between.
+static void LogStack(uintptr_t from, const char* what) {
+    const auto& host = grid1vr::GetHost();
+    char text[1024]{};
+    int used = 0, found = 0;
+    __try {
+        auto stack = reinterpret_cast<const uintptr_t*>(from);
+        for(int i = 0; i < 1024 && found < 24; ++i) {
+            const uintptr_t value = stack[i];
+            if(value >= host.textBegin && value < host.textEnd) {
+                used += sprintf_s(text + used, sizeof text - used, " +%X:%08x", unsigned(i * 4), unsigned(value));
+                ++found;
+            }
+        }
+    } __except(EXCEPTION_EXECUTE_HANDLER) {
+    }
+    grid1vr::Log("%s%s", what, text);
+}
+
 using ExitProcessFn = void(WINAPI*)(UINT);
 static ExitProcessFn realExitProcess{};
 static void WINAPI HookExitProcess(UINT code) {
     using namespace grid1vr;
     if(GetConfig().vr) vr::Shutdown();
+    device_buttons::Stop();
+    quit_watch::Poll();
+    code_check::Compare("as GRID ends", true);
     Log("GRID quits (exit code %u)", code);
+    LogStack(reinterpret_cast<uintptr_t>(_AddressOfReturnAddress()), "  from:");
     LogFlush();
     realExitProcess(code);
 }
@@ -71,24 +116,10 @@ static LONG CALLBACK LogAccessViolation(EXCEPTION_POINTERS* info) {
     const EXCEPTION_RECORD* record = info->ExceptionRecord;
     if(record->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || InterlockedIncrement(&logged) > 4) return EXCEPTION_CONTINUE_SEARCH;
     const CONTEXT* c = info->ContextRecord;
-    const auto& host = grid1vr::GetHost();
     grid1vr::Log("access violation at %08lx (%s %08x): eax %08lx ebx %08lx ecx %08lx edx %08lx esi %08lx edi %08lx ebp %08lx esp %08lx",
                  c->Eip, record->ExceptionInformation[0] ? "writing" : "reading", unsigned(record->ExceptionInformation[1]), c->Eax,
                  c->Ebx, c->Ecx, c->Edx, c->Esi, c->Edi, c->Ebp, c->Esp);
-    char text[1024]{};
-    int used = 0, found = 0;
-    __try {
-        auto stack = reinterpret_cast<const uintptr_t*>(c->Esp);
-        for(int i = 0; i < 1024 && found < 24; ++i) {
-            const uintptr_t value = stack[i];
-            if(value >= host.textBegin && value < host.textEnd) {
-                used += sprintf_s(text + used, sizeof text - used, " +%X:%08x", unsigned(i * 4), unsigned(value));
-                ++found;
-            }
-        }
-    } __except(EXCEPTION_EXECUTE_HANDLER) {
-    }
-    grid1vr::Log("  stack code addresses:%s", text);
+    LogStack(c->Esp, "  stack code addresses:");
     grid1vr::LogFlush();
     return EXCEPTION_CONTINUE_SEARCH;
 }
@@ -96,6 +127,7 @@ static LONG CALLBACK LogAccessViolation(EXCEPTION_POINTERS* info) {
 // Runs once, on the game's thread, at its first Direct3DCreate9 call.
 static void OnGameCodeReady() {
     using namespace grid1vr;
+    code_check::Take(); // before anything below attaches to the game
     const Config& config = GetConfig();
     const Host& host = GetHost();
     Log("GRID1VR renderer %s (d3d9.dll), built " __DATE__ " " __TIME__, RENDERER_VERSION_FULL);
@@ -109,6 +141,7 @@ static void OnGameCodeReady() {
         GlobalMemoryStatusEx(&memory);
         Log("address space: %s, %llu MB for the game", (nt->FileHeader.Characteristics & IMAGE_FILE_LARGE_ADDRESS_AWARE) ? "large address aware" : "2 GB",
             memory.ullTotalVirtual >> 20);
+        memory_watch::Note("GRID's start");
     }
     Log("config vr=%d on12=%d eye %u%% recenter key %02x mods %u screen %.2f m ahead, %.2f m wide, log=%ls", config.vr,
         config.on12, config.eyePercent, config.recenterKey, config.recenterMods, config.screenDistance, config.screenWidth,
@@ -117,12 +150,13 @@ static void OnGameCodeReady() {
     const MH_STATUS status = MH_Initialize();
     if(status != MH_OK && status != MH_ERROR_ALREADY_INITIALIZED) Log("MinHook init failed: %d", status);
     if(host.isGame) crash_watch::Install();
-    if(config.vr || config.on12) {
+    { // to leave VR in good order, and to say in the log that the game ended by itself
         void* target = reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "ExitProcess"));
         MH_STATUS hook = MH_CreateHook(target, reinterpret_cast<void*>(&HookExitProcess), reinterpret_cast<void**>(&realExitProcess));
         if(hook == MH_OK) hook = MH_EnableHook(target);
-        Log("ExitProcess hook for the %s shutdown: %s", config.vr ? "VR" : "D3D9On12", MH_StatusToString(hook));
+        if(hook != MH_OK) Log("ExitProcess could not be hooked: %s", MH_StatusToString(hook));
     }
+    driver_cache::Install();
     if(!host.isGame) {
         Log("not grid.exe: observing D3D9 only");
         return;
@@ -131,6 +165,7 @@ static void OnGameCodeReady() {
     if(SessionFromFile()) Log("settings from GRID1VR_Session.env: Steam started this copy of the game, not the launcher");
 #ifdef GRID1VR_TEST_HOOKS
     test_pad::Install();
+    test_wheel::Install();
 #endif
     if(config.vr) {
         input::Install();    // the settings panel's keys stay away from the game
@@ -138,11 +173,24 @@ static void OnGameCodeReady() {
     }
     startup_movies::Install();
     background_play::Install();
+    game_files::ServeFolder(config.files);
+    own_controls::Install();
+    wheel_input::Install();
+    race_start::Install();
     picture_effects::Install();
     hud_parts::Install();
+    name_tags::Install();
+    quit_watch::Install();
     ffb_scale::Install();
     pad_rumble::Install();
+    eye_resolution::Install();
     stereo::Install();
+    particles::Install();
+    if(config.vr) race_task::Install(); // which car it is, for its seat
+    head_sound::Install();
+    race_pause::Install();
+    wheel_rotation::Install();
+    cockpit_start::Install();
     LogFlush();
 }
 
@@ -190,6 +238,7 @@ extern "C" IDirect3D9* WINAPI ProxyDirect3DCreate9(UINT sdkVersion) {
     if(!config.active) return reinterpret_cast<Create9>(RealProc("Direct3DCreate9"))(sdkVersion);
     static std::once_flag once;
     std::call_once(once, OnGameCodeReady);
+    if(config.vr) desktop_change::Start(RealModule());
     IDirect3D9* d3d = nullptr;
     if(config.on12) {
         // D3D9On12. With GRID1VR_VR it runs on the D3D12 device and queue of the VR module, so the
@@ -206,6 +255,7 @@ extern "C" IDirect3D9* WINAPI ProxyDirect3DCreate9(UINT sdkVersion) {
         const auto create = reinterpret_cast<PFN_Direct3DCreate9On12>(GetProcAddress(RealModule(), "Direct3DCreate9On12"));
         if(create) d3d = create(sdkVersion, &args, 1);
         Log("Direct3DCreate9On12(sdk %u, %s device) -> %p", sdkVersion, device12 ? "VR" : "own", static_cast<void*>(d3d));
+        memory_watch::Step("Direct3D 9 on 12 is there");
         if(device12) device12->Release(); // D3D9On12 and the VR module keep their own references
         if(queue12) queue12->Release();
         if(!d3d) Log("D3D9On12 unavailable; falling back to the normal D3D9 runtime");
@@ -239,8 +289,10 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
     if(reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(instance);
         grid1vr::LoadSessionFile(); // before the first GetConfig
+        grid1vr::game_memory::Install();
 #ifdef GRID1VR_TEST_HOOKS
         grid1vr::test_sandbox::Install();
+        grid1vr::memory_watch::InstallTrace();
 #endif
     }
     return TRUE;

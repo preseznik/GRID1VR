@@ -1,5 +1,7 @@
 #include "common.h"
 #include "game_files.h"
+#include "scene.h"
+#include "table_hook.h"
 #include <iterator>
 
 // The race HUD's parts left out in VR (GRID1VR_HUD_HIDE, from the launcher). GRID takes the parts it
@@ -7,6 +9,7 @@
 // game folder is not changed, and the HUD on the monitor stays whole.
 //   dial      rev counter, speed and gear     position  race position
 //   map       track map                       laps      lap and lap times
+// "names", those over the cars around you, are not among GRID's parts (name_tags.cpp).
 namespace grid1vr::hud_parts {
 namespace {
 
@@ -16,6 +19,26 @@ struct Part {
 };
 constexpr Part kParts[] = {{"dial", "dial"}, {"map", "minimap"}, {"position", "raceposition"}, {"laps", "lapinfo"}};
 bool hidden[std::size(kParts)]{};
+
+// GRID sets its race HUD up when it is first shown in a race, and then turns to the layout "all", which has every
+// part. The race's own it has asked for a little earlier, when the parts were not there yet. Both are the same in
+// GRID's file, so nobody sees it there. Here "race" is asked for once more after the setup, with GRID's own function.
+constexpr build::Slot kSetUp[build::Count] = {{0xCECADC, {0x6BC2E0, "51 53 56 8b f1 8b 86 10 02 00 00 8b 98 8c 00 00 00 57 8b b8 88 00 00 00"}}};
+constexpr build::Site kChoose[build::Count] = {{0x6BAFD0, "51 56 8b f1 8b 4c 24 0c 8d 44 24 04 50 51 8b ce c7 44 24 0c 00 00 00 00"}};
+constexpr unsigned kLayout = 0x2F4, kLayoutParts = 0xA0; // the layout shown, and how many parts it has
+using SetUpFn = void(__fastcall*)(BYTE* layouts, void* edx);
+using ChooseFn = void(__thiscall*)(BYTE* layouts, const char* name);
+SetUpFn realSetUp{};
+ChooseFn choose{};
+
+void __fastcall HookSetUp(BYTE* layouts, void*) {
+    realSetUp(layouts, nullptr);
+    choose(layouts, "race");
+    const BYTE* shown = scene::Read<const BYTE*>(layouts, kLayout);
+    static bool told = false;
+    if(shown && !told) Log("race HUD: set up with %u of its %u parts", scene::Read<unsigned>(shown, kLayoutParts), unsigned(std::size(kParts)));
+    told = true;
+}
 
 bool Change(std::string& text) {
     const size_t layout = text.find("<parameter name=\"layout\" id=\"race\">");
@@ -48,7 +71,9 @@ void Install() noexcept {
         if(hidden[i]) names += (names.empty() ? "" : ", ") + std::string(kParts[i].name);
     }
     if(!GetConfig().vr || names.empty()) return;
-    const bool done = game_files::Serve(L"Osd\\config.xml", game_files::Changed(L"Osd\\config.xml", &Change));
+    choose = GameFunction<ChooseFn>(ForBuild(kChoose), "race HUD");
+    const bool done = choose && SwapSlot(ForBuild(kSetUp), "race HUD: its layout", &HookSetUp, &realSetUp) &&
+                      game_files::Serve(L"Osd\\config.xml", game_files::Changed(L"Osd\\config.xml", &Change));
     Log("race HUD: %s %s", done ? "left out:" : "shown whole, these could not be left out:", names.c_str());
 }
 

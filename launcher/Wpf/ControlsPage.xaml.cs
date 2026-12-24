@@ -6,7 +6,8 @@ using System.Windows.Input;
 
 namespace GRID1VR.Wpf;
 
-// The keys and buttons that work while GRID runs in VR.
+// The keys and buttons that work while GRID runs in VR, force feedback, and the driving controls
+// (ControlsPage.Driving.cs).
 internal sealed partial class ControlsPage : SettingsPage
 {
     // One thing a key does. Single: without Ctrl, Alt or Shift. Button: it can have one on a wheel or controller too.
@@ -35,9 +36,15 @@ internal sealed partial class ControlsPage : SettingsPage
         Bind(FfbWeight, s => s.FfbWeight, (s, v) => s.FfbWeight = v);
         Bind(FfbEffects, s => s.FfbEffects, (s, v) => s.FfbEffects = v);
         Bind(Rumble, s => s.RumblePercent, (s, v) => s.RumblePercent = v);
+        Bind(RumbleEngine, s => s.RumbleEngine, (s, v) => s.RumbleEngine = v);
+        Bind(RumbleBraking, s => s.RumbleBraking, (s, v) => s.RumbleBraking = v);
         Ui.Tip(FfbWeight, "How hard the wheel pulls and how heavy it turns.");
         Ui.Tip(FfbEffects, "Kerbs, bumps, gear changes and impacts.");
+        AttachDriving();
+        AttachTelemetry();
         Ui.Tip(Rumble, "GRID's rumble is weak on many controllers. Above 100% the weak parts grow, and full rumble stays full.");
+        Ui.Tip(RumbleEngine, "On the controller you drive with: stronger as the engine revs, with a pulse at the limiter, a kick at each gear change and a flutter when the wheels spin.");
+        Ui.Tip(RumbleBraking, "On the controller you drive with: stronger with the brake and the speed, and a fast pulse when a wheel locks.");
         foreach (var row in rows)
         {
             var what = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
@@ -133,7 +140,7 @@ internal sealed partial class ControlsPage : SettingsPage
     {
         var box = new ComboBox { Name = "PanelPad" };
         AutomationProperties.SetName(box, "Controller button for the settings panel");
-        Ui.Tip(box, "On an Xbox controller. Its D-pad moves in the panel, A saves and B leaves.");
+        Ui.Tip(box, "On an Xbox controller. In VR, GRID does not get this button: View starts a Flashback in GRID, LB and RB change gear or the camera. The panel shows what the other buttons do in it.");
         Bind(box, pads, s => s.PanelPadButton.ToString(CultureInfo.InvariantCulture), (s, v) => s.PanelPadButton = int.Parse(v, CultureInfo.InvariantCulture));
         return box;
     }
@@ -145,14 +152,42 @@ internal sealed partial class ControlsPage : SettingsPage
         Ui.Show(Doubles, string.Join("\n", Twice(value)));
         ShortcutSection.Summary = $"{rows[0].Read(value)} to recentre";
         string Percent(int number) => number == 0 ? "off" : number.ToString(CultureInfo.CurrentCulture) + "%";
-        var own = Feel(value) == Feel(usual);
+        var own = Feel(value) == grids;
         FeelReset.IsEnabled = !own;
-        FeelSection.Summary = own ? "GRID's own" : string.Join(", ", new[] { ("Weight", value.FfbWeight), ("vibration", value.FfbEffects), ("rumble", value.RumblePercent) }
-            .Where(part => part.Item2 != 100).Select((part, i) => (i == 0 ? char.ToUpper(part.Item1[0], CultureInfo.InvariantCulture) + part.Item1[1..] : part.Item1) + " " + Percent(part.Item2)));
+        DrawDriving(now);
+        DrawTelemetry();
+        FeelSection.Summary = own ? "GRID's own" : string.Join(", ", new[] { ("Weight", value.FfbWeight, 100), ("vibration", value.FfbEffects, 100), ("rumble", value.RumblePercent, 100), ("engine", value.RumbleEngine, 0), ("braking", value.RumbleBraking, 0) }
+            .Where(part => part.Item2 != part.Item3).Select((part, i) => (i == 0 ? char.ToUpper(part.Item1[0], CultureInfo.InvariantCulture) + part.Item1[1..] : part.Item1) + " " + Percent(part.Item2)));
     }
-    private static readonly LauncherSettings usual = new();
-    private static (int, int, int) Feel(LauncherSettings s) => (s.FfbWeight, s.FfbEffects, s.RumblePercent);
-    private void FeelResetClick(object sender, RoutedEventArgs e) => Shell.Edit(s => (s.FfbWeight, s.FfbEffects, s.RumblePercent) = Feel(usual));
+    private static readonly (int, int, int, int, int) grids = (100, 100, 100, 0, 0);
+    private static (int, int, int, int, int) Feel(LauncherSettings s) => (s.FfbWeight, s.FfbEffects, s.RumblePercent, s.RumbleEngine, s.RumbleBraking);
+    private void FeelResetClick(object sender, RoutedEventArgs e) => Shell.Edit(s => (s.FfbWeight, s.FfbEffects, s.RumblePercent, s.RumbleEngine, s.RumbleBraking) = grids);
+
+    // ---- Telemetry
+
+    private void AttachTelemetry()
+    {
+        Bind(Telemetry, s => s.Telemetry, (s, v) => s.Telemetry = v);
+        Bind(TelemetryDetail, [new("full", "All"), new("basic", "Basic")], s => s.TelemetryFull ? "full" : "basic", (s, v) => s.TelemetryFull = v == "full");
+        // Kept as soon as it is right; what is not, is told below, and put back once the box is left.
+        TelemetryAddress.TextChanged += (_, _) => { if (!Showing) Typed(LauncherSettings.Address(TelemetryAddress.Text) is { } address && address != Value.TelemetryAddress ? s => s.TelemetryAddress = address : null); };
+        TelemetryPort.TextChanged += (_, _) => { if (!Showing) Typed(Port(TelemetryPort.Text) is { } port && port != Value.TelemetryPort ? s => s.TelemetryPort = port : null); };
+        foreach (var box in new[] { TelemetryAddress, TelemetryPort }) box.LostKeyboardFocus += (_, _) => Shell.Refresh();
+    }
+    private void Typed(Action<LauncherSettings>? change) { if (change is null) Shell.Refresh(); else Shell.Edit(change); }
+    private static int? Port(string text) => int.TryParse(text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var port) && port is >= 1 and <= 65535 ? port : null;
+
+    private void DrawTelemetry()
+    {
+        var value = Value;
+        var port = value.TelemetryPort.ToString(CultureInfo.InvariantCulture);
+        if (!TelemetryAddress.IsKeyboardFocused && TelemetryAddress.Text != value.TelemetryAddress) TelemetryAddress.Text = value.TelemetryAddress;
+        if (!TelemetryPort.IsKeyboardFocused && TelemetryPort.Text != port) TelemetryPort.Text = port;
+        Ui.Show(TelemetryProblem, LauncherSettings.Address(TelemetryAddress.Text) is null ? $"“{TelemetryAddress.Text}” is not an address: four numbers from 0 to 255, with dots."
+            : Port(TelemetryPort.Text) is null ? $"“{TelemetryPort.Text}” is not a port: a number from 1 to 65535." : "");
+        TelemetryPart.IsEnabled = value.Telemetry;
+        TelemetrySection.Summary = value.Telemetry ? $"To {(value.TelemetryAddress == "127.0.0.1" ? "this PC" : value.TelemetryAddress)}, port {port}" : "Off";
+    }
 
     // Two things on one key or button, and keys the seat uses.
     internal static IEnumerable<string> Twice(LauncherSettings s)

@@ -1,4 +1,5 @@
 #include "common.h"
+#include "game_window.h"
 #include <MinHook.h>
 #define DIRECTINPUT_VERSION 0x0800
 #include <dinput.h>
@@ -17,12 +18,13 @@
 //   with DISCL_BACKGROUND instead (exclusive access, which force feedback needs, is kept). The
 //   keyboard and the mouse stay foreground-only, so typing elsewhere never drives the car.
 // - DirectSound buffers without DSBCAPS_GLOBALFOCUS go silent behind another window: they get it.
+// - Its window's messages pause it: they don't reach it (game_window.cpp).
 // XInput controllers (and their rumble) work in the background already.
 // The mod also logs each change of the foreground ("focus: ...").
 namespace grid1vr::background_play {
 namespace {
 
-bool on = false;
+bool on = false, keepsRunning = false;
 std::atomic<unsigned> devicesMoved{0}, keptForeground{0}, buffers{0};
 
 using CooperativeFn = HRESULT(STDMETHODCALLTYPE*)(IDirectInputDevice8W*, HWND, DWORD);
@@ -39,7 +41,7 @@ DWORD Background(IDirectInputDevice8W* device, DWORD flags) {
     if(!(flags & DISCL_FOREGROUND)) return flags;
     const DWORD kind = DeviceKind(device);
     if(kind == DI8DEVTYPE_KEYBOARD || kind == DI8DEVTYPE_MOUSE || kind == 0) {
-        ++keptForeground;
+        if(++keptForeground == 1) Log("background play: the keyboard still only reaches GRID while it is in front");
         return flags;
     }
     const unsigned n = ++devicesMoved;
@@ -153,8 +155,8 @@ DWORD WINAPI Watch(void*) {
                     CloseHandle(h);
                 }
             if(front != -1)
-                Log("focus: %s%s", now ? "GRID is in front again" : on ? "another window is in front; GRID keeps running (background play)"
-                                                                         : "another window is in front",
+                Log("focus: %s%s", now ? "GRID is in front again" : game_window::RunsOn() ? "another window is in front; GRID keeps running (background play)"
+                                                                                               : "another window is in front",
                     program);
             front = now;
         }
@@ -164,12 +166,18 @@ DWORD WINAPI Watch(void*) {
 
 } // namespace
 
-bool On() noexcept { return on; }
+bool KeepsRunning() noexcept { return keepsRunning; }
 
 void Install() noexcept {
     if(!GetConfig().active) return;
     wchar_t value[4]{};
-    on = GetEnvironmentVariableW(L"GRID1VR_BACKGROUND_PLAY", value, 4) == 1 && value[0] == L'1';
+    const DWORD given = GetEnvironmentVariableW(L"GRID1VR_BACKGROUND_PLAY", value, 4);
+    keepsRunning = on = given == 1 && value[0] == L'1';
+#ifdef GRID1VR_TEST_HOOKS
+    // A test's window stays behind the others; a click elsewhere must not end the test.
+    wchar_t quiet[4]{};
+    if(!given && GetEnvironmentVariableW(L"GRID1VR_TEST_QUIET", quiet, 4) && quiet[0] == L'1') keepsRunning = true;
+#endif
     if(HANDLE thread = CreateThread(nullptr, 0, &Watch, nullptr, 0, nullptr)) CloseHandle(thread);
     if(!on) {
         Log("background play: off");

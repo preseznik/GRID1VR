@@ -1,10 +1,9 @@
 #include "perf_display.h"
 #include "common.h"
+#include "letters.h"
 #include <cwchar>
-#include <objidl.h>
 #include <algorithm>
-namespace Gdiplus { using std::min; using std::max; }
-#include <gdiplus.h>
+#include <iterator>
 #include <pdh.h>
 #include <pdhmsg.h>
 #include <tlhelp32.h>
@@ -19,6 +18,7 @@ bool gdiplusReady{};
 
 std::atomic<ULONGLONG> shownTick{0};
 std::atomic<double> gpuPercent{-1}, gpuMs{-1};
+std::atomic<double> gpuParts[kParts]{-1, -1, -1, -1};
 std::atomic<double> cpuPercent{-1}, cpuThreadPercent{-1}; // the game's CPU: all cores' share, its busiest thread's of one core
 std::atomic<bool> always{false}; // the VR session's performance summary keeps the GPU load sampled
 bool Shown() noexcept { return GetTickCount64() - shownTick.load() < 2000; }
@@ -118,20 +118,22 @@ struct FrameQueries {
     IDirect3DQuery9* frequency{};
     IDirect3DQuery9* start{};
     IDirect3DQuery9* end{};
+    IDirect3DQuery9* parts[kParts - 1]{}; // the starts of the parts after the first
     bool started{}, ended{};
+    int part{}; // the one the frame has got to
 };
 constexpr int kFrames = 4;
 FrameQueries frames[kFrames];
 int frameIndex = 0;
 IDirect3DDevice9* queryDevice{};
 bool queriesFailed{};
-double gpuMsSum{};
-int gpuMsCount{};
+double gpuMsSum{}, partsSum[kParts]{};
+int gpuMsCount{}, partsCount{};
 ULONGLONG gpuMsTick{};
 
 void ReleaseQueries() {
     for(auto& f : frames) {
-        for(IDirect3DQuery9** q : {&f.disjoint, &f.frequency, &f.start, &f.end})
+        for(IDirect3DQuery9** q : {&f.disjoint, &f.frequency, &f.start, &f.end, &f.parts[0], &f.parts[1], &f.parts[2]})
             if(*q) { (*q)->Release(); *q = nullptr; }
         f.started = f.ended = false;
     }
@@ -144,7 +146,8 @@ bool MakeQueries(IDirect3DDevice9* device) {
         if(FAILED(device->CreateQuery(D3DQUERYTYPE_TIMESTAMPDISJOINT, &f.disjoint)) ||
            FAILED(device->CreateQuery(D3DQUERYTYPE_TIMESTAMPFREQ, &f.frequency)) ||
            FAILED(device->CreateQuery(D3DQUERYTYPE_TIMESTAMP, &f.start)) ||
-           FAILED(device->CreateQuery(D3DQUERYTYPE_TIMESTAMP, &f.end))) {
+           FAILED(device->CreateQuery(D3DQUERYTYPE_TIMESTAMP, &f.end)) ||
+           std::any_of(std::begin(f.parts), std::end(f.parts), [&](IDirect3DQuery9*& q) { return FAILED(device->CreateQuery(D3DQUERYTYPE_TIMESTAMP, &q)); })) {
             ReleaseQueries();
             queriesFailed = true;
             return false;
@@ -163,13 +166,27 @@ void Collect(FrameQueries& f) {
         return;
     }
     f.started = f.ended = false;
-    if(disjoint || !frequency || end < start) return;
-    gpuMsSum += 1000.0 * double(end - start) / double(frequency);
+    if(disjoint || !frequency || !start || end < start) return; // the very first frame's start is not told
+    const double ms = 1000.0 * double(end - start) / double(frequency);
+    if(ms > 1000) return;
+    gpuMsSum += ms;
     ++gpuMsCount;
+    UINT64 at[kParts + 1]{start, 0, 0, 0, end};
+    bool whole = f.part == After;
+    for(int i = 1; i < kParts && whole; ++i) whole = f.parts[i - 1]->GetData(&at[i], sizeof at[i], 0) == S_OK && at[i] >= at[i - 1];
+    if(whole && end >= at[After]) {
+        for(int i = 0; i < kParts; ++i) partsSum[i] += 1000.0 * double(at[i + 1] - at[i]) / double(frequency);
+        ++partsCount;
+    }
     if(GetTickCount64() - gpuMsTick >= 500) {
         gpuMs = gpuMsSum / gpuMsCount;
         gpuMsSum = 0;
         gpuMsCount = 0;
+        for(int i = 0; i < kParts; ++i) {
+            gpuParts[i] = partsCount ? partsSum[i] / partsCount : -1;
+            partsSum[i] = 0;
+        }
+        partsCount = 0;
         gpuMsTick = GetTickCount64();
     }
 }
@@ -192,6 +209,10 @@ double GpuPercent() noexcept { return gpuPercent.load(); }
 double CpuPercent() noexcept { return cpuPercent.load(); }
 double CpuThreadPercent() noexcept { return cpuThreadPercent.load(); }
 double GpuMs() noexcept { return Shown() ? gpuMs.load() : -1; }
+bool GpuParts(double (&ms)[kParts]) noexcept {
+    for(int i = 0; i < kParts; ++i) ms[i] = Shown() ? gpuParts[i].load() : -1;
+    return ms[0] >= 0;
+}
 
 void OnFrameStart(IDirect3DDevice9* device) noexcept {
     static const bool off = [] { char v[4]{}; return GetEnvironmentVariableA("GRID1VR_GPU_TIMER", v, 4) && v[0] == '0'; }();
@@ -202,6 +223,13 @@ void OnFrameStart(IDirect3DDevice9* device) noexcept {
     f.disjoint->Issue(D3DISSUE_BEGIN);
     f.start->Issue(D3DISSUE_END);
     f.started = true;
+    f.part = Shared;
+}
+void Begin(Part part) noexcept {
+    FrameQueries& f = frames[frameIndex];
+    if(!f.started || f.ended || part != f.part + 1) return;
+    f.parts[part - 1]->Issue(D3DISSUE_END);
+    f.part = part;
 }
 void OnFrameEnd(IDirect3DDevice9* device) noexcept {
     if(device != queryDevice) return;
@@ -224,21 +252,24 @@ bool Paint(BYTE* pixels, const Stats& stats) noexcept {
     if(bitmap.GetLastStatus() != Ok) return false;
     Graphics g(&bitmap);
     g.SetSmoothingMode(SmoothingModeAntiAlias);
-    g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
+    g.SetPixelOffsetMode(PixelOffsetModeHalf);
     g.Clear(Color(200, 16, 18, 22));
-    SolidBrush white(Color(255, 236, 240, 246)), grey(Color(255, 160, 166, 176)), accent(Color(255, 240, 150, 40));
-    Font big(L"Segoe UI", 56, FontStyleBold, UnitPixel), fine(L"Segoe UI", 28, FontStyleRegular, UnitPixel);
+    const Color white(255, 236, 240, 246), grey(255, 160, 166, 176);
+    const auto row = [&](const wchar_t* text, float base, const Color& color) {
+        const float width = letters::Width(text, 28, letters::Face::Body);
+        letters::Draw(g, text, 27, base, 28 * (std::min)(1.0f, 460 / width), letters::Face::Body, color);
+    };
     wchar_t line[96];
     const double fps = stats.frameMs > 0 ? 1000.0 / stats.frameMs : 0;
     swprintf_s(line, L"%.0f fps", fps);
-    g.DrawString(line, -1, &big, PointF(20, 8), &accent);
+    letters::Draw(g, line, 27, 68, 56, letters::Face::Bold, Color(255, 240, 150, 40));
     swprintf_s(line, L"%.1f ms a frame, worst %.1f ms", stats.frameMs, stats.worstMs);
-    g.DrawString(line, -1, &fine, PointF(22, 80), &white);
+    row(line, 110, white);
     if(stats.cockpit)
         swprintf_s(line, L"game + mod %.1f ms, both eyes %.1f ms", stats.workMs, stats.eyePassMs);
     else
         swprintf_s(line, L"game + mod %.1f ms (flat screen)", stats.workMs);
-    g.DrawString(line, -1, &fine, PointF(22, 120), &grey);
+    row(line, 150, grey);
     if(stats.gpuPercent >= 0 && stats.gpuMs >= 0)
         swprintf_s(line, L"GPU %.0f %% busy, %.1f ms a frame", stats.gpuPercent, stats.gpuMs);
     else if(stats.gpuPercent >= 0)
@@ -247,12 +278,12 @@ bool Paint(BYTE* pixels, const Stats& stats) noexcept {
         swprintf_s(line, L"GPU %.1f ms a frame", stats.gpuMs);
     else
         swprintf_s(line, L"GPU: measuring");
-    g.DrawString(line, -1, &fine, PointF(22, 160), &white);
+    row(line, 190, white);
     if(stats.cpuPercent >= 0)
         swprintf_s(line, L"CPU %.0f %%, busiest thread %.0f %%", stats.cpuPercent, stats.cpuThreadPercent);
     else
         swprintf_s(line, L"CPU: measuring");
-    g.DrawString(line, -1, &fine, PointF(22, 200), &grey);
+    row(line, 230, grey);
     return g.GetLastStatus() == Ok;
 }
 

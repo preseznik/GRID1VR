@@ -8,5 +8,7 @@ namespace grid1vr::device_buttons {
 bool RecenterHeld() noexcept;
 // Whether the configured 3D / flat button (GRID1VR_VR_BUTTON) is held.
 bool VrHeld() noexcept;
+// As GRID ends: the thread that reads them does not stop in the middle of one of Windows' functions.
+void Stop() noexcept;
 
 } // namespace grid1vr::device_buttons

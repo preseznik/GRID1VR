@@ -9,7 +9,7 @@ namespace GRID1VR.Wpf;
 internal sealed partial class CockpitPage : SettingsPage
 {
     private static readonly LauncherSettings usual = new();
-    private static readonly Choice[] rotations = [.. new[] { 180, 240, 270, 360, 450, 540, 720, 900, 1080, 1440, 1800, 2520 }.Select(degrees => new Choice(degrees.ToString(CultureInfo.InvariantCulture), degrees.ToString(CultureInfo.CurrentCulture) + "°"))];
+    internal static readonly Choice[] rotations = [.. new[] { 180, 240, 270, 360, 450, 540, 720, 900, 1080, 1440, 1800, 2520 }.Select(degrees => new Choice(degrees.ToString(CultureInfo.InvariantCulture), degrees.ToString(CultureInfo.CurrentCulture) + "°"))];
     private bool vrWas;
 
     public CockpitPage(Shell shell)
@@ -26,16 +26,19 @@ internal sealed partial class CockpitPage : SettingsPage
         Bind(HudDistance, s => s.HudDistanceCm, (s, v) => s.HudDistanceCm = v);
         Bind(HudWidth, s => s.HudWidthCm, (s, v) => s.HudWidthCm = v);
         Bind(HudHeight, s => s.HudHeightCm, (s, v) => s.HudHeightCm = v);
+        Bind(HudSide, s => s.HudSideCm, (s, v) => s.HudSideCm = v);
         Bind(HudFollow, s => s.HudFollow, (s, v) => s.HudFollow = v);
         Bind(HudDial, s => s.HudDial, (s, v) => s.HudDial = v);
         Bind(HudMap, s => s.HudMap, (s, v) => s.HudMap = v);
         Bind(HudPosition, s => s.HudPosition, (s, v) => s.HudPosition = v);
         Bind(HudLaps, s => s.HudLaps, (s, v) => s.HudLaps = v);
+        Bind(HudNames, s => s.HudNames, (s, v) => s.HudNames = v);
         Bind(ScreenDistance, s => s.ScreenDistanceCm, (s, v) => s.ScreenDistanceCm = v);
         Bind(ScreenWidth, s => s.ScreenWidthCm, (s, v) => s.ScreenWidthCm = v);
         Bind(ScreenHeight, s => s.ScreenHeightCm, (s, v) => s.ScreenHeightCm = v);
         Bind(ScreenCurve, s => s.ScreenCurvePercent, (s, v) => s.ScreenCurvePercent = v);
         Bind(ScreenFollow, s => s.ScreenFollow, (s, v) => s.ScreenFollow = v);
+        Bind(HeadSound, s => s.HeadSound, (s, v) => s.HeadSound = v);
         Bind(FpsDisplay, s => s.FpsDisplay, (s, v) => s.FpsDisplay = v);
         Bind(FpsFixed, s => s.FpsFixed, (s, v) => s.FpsFixed = v);
         Ui.Tip(WheelRotation, "The same number as in your wheel's own software.");
@@ -48,6 +51,7 @@ internal sealed partial class CockpitPage : SettingsPage
         string Cm(int number) => number.ToString(CultureInfo.CurrentCulture) + " cm";
         HudSection.Summary = $"{Cm(value.HudDistanceCm)} away, {Cm(value.HudWidthCm)} wide";
         ScreenSection.Summary = $"{Cm(value.ScreenDistanceCm)} away, {Cm(value.ScreenWidthCm)} wide";
+        SoundSection.Summary = value.HeadSound ? "Stays in place" : "Turns with your head";
         RateSection.Summary = value.FpsDisplay ? "On" : "Off";
         CameraSection.Summary = value.CockpitStart ? "Cockpit" : "GRID's own camera";
         WheelRotation.IsEnabled = value.WheelFollows;
@@ -58,34 +62,34 @@ internal sealed partial class CockpitPage : SettingsPage
         if (vrWas && !now.VrRunning) Opened(); // seats moved during the drive
         vrWas = now.VrRunning;
     }
-    private static (int, int, int, bool) Hud(LauncherSettings s) => (s.HudDistanceCm, s.HudWidthCm, s.HudHeightCm, s.HudFollow);
+    private static (int, int, int, int, bool) Hud(LauncherSettings s) => (s.HudDistanceCm, s.HudWidthCm, s.HudHeightCm, s.HudSideCm, s.HudFollow);
     private static (int, int, int, int, bool) Screen(LauncherSettings s) => (s.ScreenDistanceCm, s.ScreenWidthCm, s.ScreenHeightCm, s.ScreenCurvePercent, s.ScreenFollow);
 
     // The seats saved in the game, each with a way back.
     public override void Opened()
     {
-        var (seats, error) = LauncherState.Seats();
+        var (seats, error) = LauncherState.Seats(Shell.GameFolder);
         var keys = $"You set it from the driving seat, for each car: hold Ctrl and press the numpad, or open the panel with {new Shortcut(Value.PanelKey, 0)}.";
         Ui.Set(SeatText, error ?? (seats.Count == 0 ? keys + " Cars you moved show here." : keys));
         Seats.Children.Clear();
         SeatSection.Summary = seats.Count == 0 ? "GRID's own place" : LauncherState.Count(seats.Count, "seat") + " moved";
-        foreach (var seat in seats)
+        foreach (var (seat, name) in seats)
         {
             var row = new DockPanel { Margin = new Thickness(0, 0, 0, 4), LastChildFill = true };
             var reset = new Button { Content = "Reset", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
             reset.SetResourceReference(StyleProperty, "Link");
-            AutomationProperties.SetName(reset, "Reset " + seat.Name);
+            AutomationProperties.SetName(reset, "Reset " + name);
             reset.Click += (_, _) => { Shell.Try(() => SeatPositions.Reset([seat.Car])); Opened(); };
             DockPanel.SetDock(reset, Dock.Right);
             row.Children.Add(reset);
-            var text = new TextBlock { Text = $"{seat.Name}: {seat.Place}", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0) };
+            var text = new TextBlock { Text = $"{name}: {seat.Place}", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0) };
             text.SetResourceReference(StyleProperty, "Text");
             row.Children.Add(text);
             Seats.Children.Add(row);
         }
     }
 
-    private void HudResetClick(object sender, RoutedEventArgs e) => Shell.Edit(s => (s.HudDistanceCm, s.HudWidthCm, s.HudHeightCm, s.HudFollow) = Hud(usual));
+    private void HudResetClick(object sender, RoutedEventArgs e) => Shell.Edit(s => (s.HudDistanceCm, s.HudWidthCm, s.HudHeightCm, s.HudSideCm, s.HudFollow) = Hud(usual));
     private void ScreenResetClick(object sender, RoutedEventArgs e) =>
         Shell.Edit(s => (s.ScreenDistanceCm, s.ScreenWidthCm, s.ScreenHeightCm, s.ScreenCurvePercent, s.ScreenFollow) = Screen(usual));
 }
