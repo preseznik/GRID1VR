@@ -1,5 +1,6 @@
 #include "perf_display.h"
 #include "common.h"
+#include "gpu_load.h"
 #include "letters.h"
 #include <cwchar>
 #include <algorithm>
@@ -7,7 +8,6 @@
 #include <pdh.h>
 #include <pdhmsg.h>
 #include <tlhelp32.h>
-#include <string>
 #include <atomic>
 #include <vector>
 
@@ -21,10 +21,9 @@ std::atomic<double> gpuPercent{-1}, gpuMs{-1};
 std::atomic<double> gpuParts[kParts]{-1, -1, -1, -1};
 std::atomic<double> cpuPercent{-1}, cpuThreadPercent{-1}; // the game's CPU: all cores' share, its busiest thread's of one core
 std::atomic<bool> always{false}; // the VR session's performance summary keeps the GPU load sampled
+std::atomic<ULONGLONG> headsetAdapter{0}; // the graphics card the headset is on; 0: not known yet
 bool Shown() noexcept { return GetTickCount64() - shownTick.load() < 2000; }
 
-// The GPU's load: Windows' "GPU Engine" counters of the 3D engines (one instance per process and
-// engine), summed per adapter; the busiest adapter's sum, at most 100 %.
 ULONGLONG FileTimeValue(const FILETIME& t) { return (ULONGLONG(t.dwHighDateTime) << 32) | t.dwLowDateTime; }
 
 // The game's CPU load over the last second: the process's time over all cores, and its busiest
@@ -91,20 +90,11 @@ DWORD WINAPI GpuWatch(void*) {
         buffer.resize(size);
         auto* items = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buffer.data());
         if(PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100, &size, &count, items) != ERROR_SUCCESS) continue;
-        // Instance names: pid_<n>_luid_<hi>_<lo>_phys_<n>_eng_<n>_engtype_3D: sum per adapter (luid).
-        std::vector<std::pair<std::wstring, double>> adapters;
-        for(DWORD i = 0; i < count; ++i) {
-            if(items[i].FmtValue.CStatus != PDH_CSTATUS_VALID_DATA && items[i].FmtValue.CStatus != PDH_CSTATUS_NEW_DATA) continue;
-            const std::wstring name = items[i].szName ? items[i].szName : L"";
-            const size_t at = name.find(L"luid_"), end = name.find(L"_phys");
-            const std::wstring luid = at == std::wstring::npos ? L"" : name.substr(at, end == std::wstring::npos ? std::wstring::npos : end - at);
-            auto known = std::find_if(adapters.begin(), adapters.end(), [&](const auto& a) { return a.first == luid; });
-            if(known == adapters.end()) adapters.emplace_back(luid, items[i].FmtValue.doubleValue);
-            else known->second += items[i].FmtValue.doubleValue;
-        }
-        double busiest = 0;
-        for(const auto& a : adapters) busiest = (std::max)(busiest, a.second);
-        gpuPercent = (std::min)(busiest, 100.0);
+        gpu_load::Loads adapters;
+        for(DWORD i = 0; i < count; ++i)
+            if(const DWORD status = items[i].FmtValue.CStatus; status == PDH_CSTATUS_VALID_DATA || status == PDH_CSTATUS_NEW_DATA)
+                gpu_load::Add(adapters, gpu_load::AdapterOf(items[i].szName), items[i].FmtValue.doubleValue);
+        gpuPercent = gpu_load::Busy(adapters, headsetAdapter);
         static unsigned samples = 0;
         if(++samples % 30 == 1)
             Log("frame rate display: GPU %.0f %% busy (%zu adapters), %.1f ms a frame; CPU %.0f %% (busiest thread %.0f %%)", gpuPercent.load(),
@@ -205,6 +195,7 @@ void KeepWatching() noexcept {
     always = true;
     Watch();
 }
+void HeadsetOn(const LUID& adapter) noexcept { headsetAdapter = gpu_load::AdapterId(adapter); }
 double GpuPercent() noexcept { return gpuPercent.load(); }
 double CpuPercent() noexcept { return cpuPercent.load(); }
 double CpuThreadPercent() noexcept { return cpuThreadPercent.load(); }

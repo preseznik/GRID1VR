@@ -44,7 +44,7 @@ foreach ($file in $zip, $setup) {
     $sums += "$hash  $($item.Name)"
     '{0}  {1:N0} bytes  sha256 {2}' -f $item.Name, $item.Length, $hash
 }
-Set-Content -LiteralPath (Join-Path $OutDir "SHA256SUMS-$version.txt") -Value $sums -Encoding ascii
+[IO.File]::WriteAllText((Join-Path $OutDir "SHA256SUMS-$version.txt"), ($sums -join "`n") + "`n", [Text.Encoding]::ASCII) # sha256sum -c refuses CR LF
 & (Join-Path $PSScriptRoot 'verify-package.ps1') -OutDir $OutDir
 if ($LASTEXITCODE) { throw 'Package verification failed.' }
 & (Join-Path $PSScriptRoot 'install-check.ps1') -Stage $stage -Version $version -InnoCompiler $InnoCompiler

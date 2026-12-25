@@ -134,7 +134,7 @@ void HookDevice(IDirect3DDevice9* device) noexcept {
     }
     void* draw = (*reinterpret_cast<void***>(device))[grid1vr_slot_dev_DrawPrimitive];
     MH_STATUS status = MH_CreateHook(draw, reinterpret_cast<void*>(&HookDraw), reinterpret_cast<void**>(&realDraw));
-    if(status == MH_OK) status = MH_EnableHook(draw);
+    if(status == MH_OK) status = MH_QueueEnableHook(draw);
     if(status == MH_OK) return;
     realDraw = nullptr;
     Log("exposure: taken from all an eye sees: DrawPrimitive could not be followed: %s", MH_StatusToString(status));

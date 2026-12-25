@@ -104,7 +104,7 @@ void HookDevice(IDirect3DDevice9* device) noexcept {
         {grid1vr_slot_dev_DrawIndexedPrimitive, reinterpret_cast<void*>(&HookDraw), reinterpret_cast<void**>(&realDraw)}};
     for(const auto& h : hooks) {
         MH_STATUS status = MH_CreateHook(table[h.slot], h.detour, h.original);
-        if(status == MH_OK) status = MH_EnableHook(table[h.slot]);
+        if(status == MH_OK) status = MH_QueueEnableHook(table[h.slot]);
         if(status != MH_OK) Log("mirrors: not watched: %s", MH_StatusToString(status));
     }
 #else

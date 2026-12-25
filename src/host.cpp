@@ -4,13 +4,10 @@
 #include <shlobj.h>
 #include <algorithm>
 #include <cmath>
-#include <cstdarg>
 #include <cstdio>
 #include <cwchar>
 #include <cstring>
 #include <iterator>
-#include <locale.h>
-#include <mutex>
 
 namespace grid1vr {
 namespace {
@@ -78,7 +75,7 @@ Config LoadConfig() {
     if(c.wheelRotation) c.wheelRotation = std::clamp(c.wheelRotation, 20u, 2520u);
     c.levelCamera = EnvNumber(L"GRID1VR_LEVEL_CAMERA", 1) != 0;
     c.exposure = EnvNumber(L"GRID1VR_EXPOSURE", 1) != 0;
-    c.cockpitPanels = EnvNumber(L"GRID1VR_COCKPIT_PANELS", 1) != 0;
+    c.cockpitPanels = (std::min)(EnvNumber(L"GRID1VR_COCKPIT_PANELS", c.cockpitPanels), 100u);
     c.nearCm = (std::min)(EnvNumber(L"GRID1VR_NEAR_CM", 0), 9u);
     c.shadows = (std::min)(EnvNumber(L"GRID1VR_SHADOWS", 1), 1u);
     c.fpsDisplay = EnvNumber(L"GRID1VR_FPS", 0) != 0;
@@ -157,10 +154,6 @@ Config LoadConfig() {
     if(c.logDir[0]) SHCreateDirectoryExW(nullptr, c.logDir, nullptr);
     return c;
 }
-
-std::mutex logLock;
-HANDLE logFile = INVALID_HANDLE_VALUE;
-LARGE_INTEGER logStart{}, logFrequency{};
 
 bool Sha256File(const wchar_t* path, char (&hex)[65]) {
     HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
@@ -249,51 +242,6 @@ bool DataFile(const wchar_t* name, wchar_t (&path)[MAX_PATH]) noexcept {
 Counters& GetCounters() noexcept {
     static Counters counters{};
     return counters;
-}
-
-void Log(const char* format, ...) noexcept {
-    const Config& config = GetConfig();
-    if(!config.active || !config.logDir[0]) return;
-    std::lock_guard lock(logLock);
-    if(logFile == INVALID_HANDLE_VALUE) {
-        wchar_t path[MAX_PATH]{};
-        swprintf_s(path, L"%s\\proxy.log", config.logDir);
-        // GRID ends and starts itself again after some changes to its graphics options. Each copy has a
-        // log of its own: the newest is proxy.log, the ones before it proxy-1.log, proxy-2.log...
-        for(int n = 1; n < 100 && GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES; ++n) {
-            wchar_t earlier[MAX_PATH]{};
-            swprintf_s(earlier, L"%s\\proxy-%d.log", config.logDir, n);
-            if(MoveFileExW(path, earlier, 0) || (GetLastError() != ERROR_ALREADY_EXISTS && GetLastError() != ERROR_FILE_EXISTS)) break;
-        }
-        logFile = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS,
-                              FILE_ATTRIBUTE_NORMAL, nullptr);
-        QueryPerformanceFrequency(&logFrequency);
-        QueryPerformanceCounter(&logStart);
-        if(logFile == INVALID_HANDLE_VALUE) return;
-    }
-    char line[4400];
-    LARGE_INTEGER now{}; QueryPerformanceCounter(&now);
-    const double seconds = double(now.QuadPart - logStart.QuadPart) / double(logFrequency.QuadPart);
-    int length = sprintf_s(line, "%9.3f [%5lu] ", seconds, GetCurrentThreadId());
-    // A folder's name can have any letters: they are written as UTF-8, which the launcher reads the log as.
-    static const _locale_t utf8 = _create_locale(LC_CTYPE, ".UTF-8");
-    char* const text = line + length;
-    const size_t room = sizeof line - length - 2;
-    va_list args;
-    va_start(args, format);
-    _vsnprintf_s_l(text, room, _TRUNCATE, format, utf8, args); // a line that is too long is cut
-    va_end(args);
-    if(!*text) strncpy_s(text, room, format, _TRUNCATE); // a letter that cannot be written
-    length += int(strlen(text));
-    line[length++] = '\r';
-    line[length++] = '\n';
-    DWORD written = 0;
-    WriteFile(logFile, line, length, &written, nullptr);
-}
-
-void LogFlush() noexcept {
-    std::lock_guard lock(logLock);
-    if(logFile != INVALID_HANDLE_VALUE) FlushFileBuffers(logFile);
 }
 
 namespace {

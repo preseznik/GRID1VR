@@ -188,13 +188,13 @@ HRESULT STDMETHODCALLTYPE HookCreateVertex(IDirect3DDevice9* device, const DWORD
 void HookVertexShaders(IDirect3DDevice9* device) {
     void* create = (*reinterpret_cast<void***>(device))[grid1vr_slot_dev_CreateVertexShader];
     MH_STATUS status = MH_CreateHook(create, reinterpret_cast<void*>(&HookCreateVertex), reinterpret_cast<void**>(&realCreateVertex));
-    if(status == MH_OK) status = MH_EnableHook(create);
+    if(status == MH_OK) status = MH_QueueEnableHook(create);
     hookedVertex = status == MH_OK;
     if(!hookedVertex) Log("eye shaders: the device's function for vertex shaders could not be hooked: %s", MH_StatusToString(status));
 #ifdef GRID1VR_TEST_HOOKS
     if(GetConfig().probe) return; // which has that function itself
     void* set = (*reinterpret_cast<void***>(device))[grid1vr_slot_dev_SetVertexShader];
-    if(MH_CreateHook(set, reinterpret_cast<void*>(&HookSetVertex), reinterpret_cast<void**>(&realSetVertex)) != MH_OK || MH_EnableHook(set) != MH_OK) realSetVertex = nullptr;
+    if(MH_CreateHook(set, reinterpret_cast<void*>(&HookSetVertex), reinterpret_cast<void**>(&realSetVertex)) != MH_OK || MH_QueueEnableHook(set) != MH_OK) realSetVertex = nullptr;
 #endif
 }
 
@@ -226,8 +226,8 @@ void HookDevice(IDirect3DDevice9* device) noexcept {
     void* set = table[grid1vr_slot_dev_SetPixelShader];
     MH_STATUS status = MH_CreateHook(create, reinterpret_cast<void*>(&HookCreate), reinterpret_cast<void**>(&realCreate));
     if(status == MH_OK) status = MH_CreateHook(set, reinterpret_cast<void*>(&HookSet), reinterpret_cast<void**>(&realSet));
-    if(status == MH_OK) status = MH_EnableHook(set);
-    if(status == MH_OK) status = MH_EnableHook(create);
+    if(status == MH_OK) status = MH_QueueEnableHook(set);
+    if(status == MH_OK) status = MH_QueueEnableHook(create);
     hooked = status == MH_OK;
     if(!hooked) Log("eye shaders: the device's functions could not be hooked: %s", MH_StatusToString(status));
 }

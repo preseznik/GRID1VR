@@ -14,5 +14,8 @@ void Begin(IDirect3DDevice9* device) noexcept;
 void End(IDirect3DDevice9* device) noexcept;
 // How GRID has Direct3D leave out what is seen from behind (D3DRS_CULLMODE): its device can't be asked. 0: not known.
 DWORD Cull() noexcept;
+// Around something that GRID draws solid: its colours at so many percent, whatever its shader makes of them.
+void Shade(IDirect3DDevice9* device, unsigned percent) noexcept;
+void Unshade(IDirect3DDevice9* device) noexcept;
 
 } // namespace grid1vr::hud_blend

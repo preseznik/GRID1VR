@@ -16,10 +16,10 @@ SetState real{};
 struct States {
     DWORD blend = FALSE, source = D3DBLEND_ONE, dest = D3DBLEND_ZERO, op = D3DBLENDOP_ADD, write = 0xf;
     DWORD separate = FALSE, sourceAlpha = D3DBLEND_ONE, destAlpha = D3DBLEND_ZERO, opAlpha = D3DBLENDOP_ADD;
-    DWORD cull = D3DCULL_CCW;
+    DWORD cull = D3DCULL_CCW, factor = 0xffffffff;
 };
 States game;
-bool active = false;
+bool active = false, shaded = false;
 
 DWORD* Place(D3DRENDERSTATETYPE state) {
     switch(state) {
@@ -33,6 +33,7 @@ DWORD* Place(D3DRENDERSTATETYPE state) {
     case D3DRS_DESTBLENDALPHA: return &game.destAlpha;
     case D3DRS_BLENDOPALPHA: return &game.opAlpha;
     case D3DRS_CULLMODE: return &game.cull;
+    case D3DRS_BLENDFACTOR: return &game.factor;
     default: return nullptr;
     }
 }
@@ -71,7 +72,7 @@ HRESULT STDMETHODCALLTYPE HookSet(IDirect3DDevice9* device, D3DRENDERSTATETYPE s
     DWORD* place = Place(state);
     if(!place || FromMod(_ReturnAddress())) return real(device, state, value);
     *place = value;
-    if(!active || state == D3DRS_CULLMODE) return real(device, state, value);
+    if(!active || state == D3DRS_CULLMODE || state == D3DRS_BLENDFACTOR) return real(device, state, value);
 #ifdef GRID1VR_TEST_HOOKS
     Note();
 #endif
@@ -95,7 +96,7 @@ void HookDevice(IDirect3DDevice9* device) noexcept {
     if(real || !GetConfig().vr || !GetConfig().stereo) return;
     void* set = (*reinterpret_cast<void***>(device))[grid1vr_slot_dev_SetRenderState];
     MH_STATUS status = MH_CreateHook(set, reinterpret_cast<void*>(&HookSet), reinterpret_cast<void**>(&real));
-    if(status == MH_OK) status = MH_EnableHook(set);
+    if(status == MH_OK) status = MH_QueueEnableHook(set);
     if(status == MH_OK) return;
     real = nullptr;
     Log("HUD: its half transparent parts will be too faint: SetRenderState could not be followed: %s", MH_StatusToString(status));
@@ -123,5 +124,28 @@ void End(IDirect3DDevice9* device) noexcept {
 }
 
 DWORD Cull() noexcept { return real ? game.cull : 0; }
+
+void Shade(IDirect3DDevice9* device, unsigned percent) noexcept {
+    if(!real || active || game.blend || percent >= 100) return;
+    shaded = true;
+    const DWORD level = percent * 255 / 100;
+    real(device, D3DRS_ALPHABLENDENABLE, TRUE);
+    real(device, D3DRS_SRCBLEND, D3DBLEND_BLENDFACTOR);
+    real(device, D3DRS_DESTBLEND, D3DBLEND_ZERO);
+    real(device, D3DRS_BLENDOP, D3DBLENDOP_ADD);
+    real(device, D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
+    real(device, D3DRS_BLENDFACTOR, D3DCOLOR_ARGB(255, level, level, level)); // alpha as the shader has it
+}
+
+void Unshade(IDirect3DDevice9* device) noexcept {
+    if(!shaded) return;
+    shaded = false;
+    real(device, D3DRS_ALPHABLENDENABLE, game.blend);
+    real(device, D3DRS_SRCBLEND, game.source);
+    real(device, D3DRS_DESTBLEND, game.dest);
+    real(device, D3DRS_BLENDOP, game.op);
+    real(device, D3DRS_SEPARATEALPHABLENDENABLE, game.separate);
+    real(device, D3DRS_BLENDFACTOR, game.factor);
+}
 
 } // namespace grid1vr::hud_blend

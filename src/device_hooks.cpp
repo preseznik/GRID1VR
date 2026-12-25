@@ -39,6 +39,7 @@ extern const unsigned grid1vr_slot_d3d9_CreateDevice, grid1vr_slot_dev_Reset, gr
 // The game's Direct3D 9 device: CreateDevice, Reset and Present are hooked through their vtable
 // slots (vtable_slots.c). Present drives the VR frame loop; Reset releases what the VR module
 // owns in D3DPOOL_DEFAULT.
+namespace grid1vr::crash_watch { bool Crashed() noexcept; }
 #ifdef GRID1VR_TEST_HOOKS
 namespace grid1vr::crash_watch { void TestTick() noexcept; }
 #endif
@@ -58,10 +59,13 @@ bool Hook(void* target, void* detour, void** original, const char* name) {
     return true;
 }
 
-bool ApplyHooks() {
+// All that is queued so far, at once: for each time MinHook stops every thread of GRID and waits for it, also for those
+// that the graphics driver keeps in the background. On a busy PC that alone takes seconds, and one by one the first
+// picture took more than a minute.
+void ApplyHooks(const char* what) {
+    const ULONGLONG begun = GetTickCount64();
     const MH_STATUS status = MH_ApplyQueued();
-    if(status != MH_OK) Log("MH_ApplyQueued failed: %d", status);
-    return status == MH_OK;
+    Log("%s: %s after %llu ms", what, status == MH_OK ? "followed" : MH_StatusToString(status), GetTickCount64() - begun);
 }
 
 using CreateDeviceFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3D9*, UINT, D3DDEVTYPE, HWND, DWORD, D3DPRESENT_PARAMETERS*, IDirect3DDevice9**);
@@ -206,6 +210,7 @@ DWORD WINAPI StallWatch(void*) {
     ULONGLONG stalledSince = 0;
     for(unsigned round = 0;; ++round) {
         Sleep(500);
+        if(crash_watch::Crashed()) return 0; // its report ends the log: Windows may take seconds to close GRID
         memory_watch::Poll();
         quit_watch::Poll();
         diagnostics::Poll();
@@ -345,7 +350,6 @@ HRESULT STDMETHODCALLTYPE HookPresent(IDirect3DDevice9* device, const RECT* a, c
         Log("frames %ld: average %.2f ms, worst %.2f ms", presents, intervalSum / intervalCount, intervalWorst);
         intervalSum = intervalWorst = 0;
         intervalCount = 0;
-        LogFlush();
     }
     return hr;
 }
@@ -453,9 +457,8 @@ void HookDevice(IDirect3DDevice9* device) {
 #ifdef GRID1VR_TEST_HOOKS
     Hook(Slot<void*>(device, 3), reinterpret_cast<void*>(&HookCooperative), reinterpret_cast<void**>(&realCooperative), "TestCooperativeLevel");
 #endif
-    const bool applied = ApplyHooks();
-    Log("device hooks: Reset %d, Present %d, resource checks %d, applied %d", reset, present, resources, applied);
-    bool cardOnly = GetConfig().vr && applied && realCreateTexture;
+    Log("device hooks: Reset %d, Present %d, resource checks %d", reset, present, resources);
+    bool cardOnly = GetConfig().vr && resources;
 #ifdef GRID1VR_TEST_HOOKS
     wchar_t off[4]{}; // GRID1VR_TEST_MANAGED=1: as GRID asks, to compare
     if(GetEnvironmentVariableW(L"GRID1VR_TEST_MANAGED", off, 4) && off[0] == L'1') cardOnly = false;
@@ -497,6 +500,7 @@ HRESULT STDMETHODCALLTYPE HookCreateDevice(IDirect3D9* d3d, UINT adapter, D3DDEV
 #ifdef GRID1VR_TEST_HOOKS
         probe::HookDevice(*out);
 #endif
+        ApplyHooks("Direct3D's device");
     }
     LogFlush();
     return hr;
@@ -519,8 +523,8 @@ IDirect3D9* ObserveDirect3D(IDirect3D9* d3d, bool on12) noexcept {
         hooked = true;
         Hook(Slot<void*>(d3d, grid1vr_slot_d3d9_CreateDevice), reinterpret_cast<void*>(&HookCreateDevice),
              reinterpret_cast<void**>(&realCreateDevice), "IDirect3D9::CreateDevice");
-        ApplyHooks();
         if(GetHost().isGame) display_modes::Install(d3d);
+        ApplyHooks("Direct3D");
     }
     return d3d;
 }

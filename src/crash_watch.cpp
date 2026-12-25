@@ -191,6 +191,8 @@ LPTOP_LEVEL_EXCEPTION_FILTER WINAPI HookSetFilter(LPTOP_LEVEL_EXCEPTION_FILTER f
 
 } // namespace
 
+bool Crashed() noexcept { return crashHandled != 0; }
+
 void Install() noexcept {
     wchar_t value[4]{};
     fullDump = GetEnvironmentVariableW(L"GRID1VR_FULL_DUMP", value, 4) == 1 && value[0] == L'1';

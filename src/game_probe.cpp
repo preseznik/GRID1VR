@@ -421,7 +421,7 @@ void HookDevice(IDirect3DDevice9* device) noexcept {
         if(eye_shaders::HookedVertex() && h.slot == grid1vr_slot_dev_CreateVertexShader) continue;
         void* target = Slot<void*>(device, h.slot);
         MH_STATUS status = MH_CreateHook(target, h.detour, h.original);
-        if(status == MH_OK) status = MH_EnableHook(target);
+        if(status == MH_OK) status = MH_QueueEnableHook(target);
         if(status == MH_OK) ++on;
         else Log("probe: %s hook: %s", h.name, MH_StatusToString(status));
     }

@@ -1,12 +1,14 @@
 # Changelog
 
-## 0.1.0 (in development)
+## 0.1.0
+
+The first version, published as Experimental: it has been tested with a simulated headset, not with a real one yet. To be told about the next ones, tick "Experimental versions too" under System in the launcher.
 
 - The race in 3D: drawn once for each eye, and you look around in the car by turning your head. In the cockpit, bonnet and bumper views.
 - GRID's menus, chase cameras, replays and pause menu are on a flat screen in front of you. F9 puts the race there too.
 - Races start in the cockpit, with a steady camera and without motion blur. Each of these can be turned off.
 - In the cockpit you look straight along the car. GRID's own camera there looks up to 10 degrees down.
-- The car around you is whole. Nothing is cut away beside your head, and where GRID left a wall out behind the seats, it is there now. The mirrors are sharper than on the monitor.
+- The car is not cut away beside your head. In 14 cars, walls beside and behind the seats that GRID draws only from outside are closed. Right behind you many cockpits stay open, because GRID has nothing there. The mirrors are sharper than on the monitor.
 - The world outside is as bright as on the monitor, from a car with a dark inside too, and stays so when you turn your head.
 - Smoke, dust and sparks are all around you, also beside and behind the car.
 - Trees and roadside plants stand still when you turn or tilt your head.

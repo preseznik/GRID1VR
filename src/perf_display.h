@@ -14,7 +14,7 @@ struct Stats {
     double workMs{};    // from xrWaitFrame to the frame's submission: the game's and the mod's work
     double eyePassMs{}; // both eyes' scene passes in the cockpit (the render thread's time)
     bool cockpit{};     // the frame was in stereo (in the cockpit)
-    double gpuPercent{-1}; // the GPU's 3D engine, all processes (Windows' GPU Engine counters); -1: unknown
+    double gpuPercent{-1}; // the headset's graphics card, all programs (gpu_load.h); -1: unknown
     double gpuMs{-1};      // the GPU's time for the game's frame (D3D9 timestamps); -1: unknown
     double cpuPercent{-1};       // the game's CPU time over all cores, percent; -1: unknown
     double cpuThreadPercent{-1}; // its busiest thread, percent of one core
@@ -30,6 +30,8 @@ double CpuThreadPercent() noexcept;
 // The GPU load sampled all the time (the VR session's performance summary, perf_summary.cpp).
 void KeepWatching() noexcept;
 double GpuPercent() noexcept;
+// The graphics card the headset is on: the one whose load counts.
+void HeadsetOn(const LUID& adapter) noexcept;
 double GpuMs() noexcept;
 void OnFrameEnd(IDirect3DDevice9* device) noexcept;
 void OnFrameStart(IDirect3DDevice9* device) noexcept;

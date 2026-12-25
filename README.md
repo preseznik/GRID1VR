@@ -14,7 +14,7 @@ This is the first version. It has been tested with a simulated headset, not with
 
 ## Install
 
-Run `GRID1VR-<version>-Setup.exe`, or unpack `GRID1VR-<version>.zip` into any folder. Neither touches the game's folder.
+Download the newest version from [Releases](https://github.com/preseznik/GRID1VR/releases). Run `GRID1VR-<version>-Setup.exe`, or unpack `GRID1VR-<version>.zip` into any folder. Neither touches the game's folder.
 
 ## Drive
 
@@ -65,7 +65,7 @@ For a bug report, **Open logs** has the newest session. Attach `launcher.log`, `
 
 ## What it changes on your PC
 
-While GRID runs from here, the game's folder has two more files, `d3d9.dll` and `GRID1VR_Session.env`, and a few of GRID's graphics settings are set for VR. With SteamVR, its theater screen for games is off too, because it would open over the race. All of this is undone when GRID closes, also when you close the launcher first. `grid.exe` is never changed. Your saves are left alone unless you change careers on the Career page, and every such change can be undone.
+While GRID runs from here, the game's folder has two more files, `d3d9.dll` and `GRID1VR_Session.env`, and a few of GRID's graphics settings are set for VR. With SteamVR, its theater screen for games is off too, because SteamVR would open it for GRID. All of this is undone when GRID closes, also when you close the launcher first. If SteamVR's dashboard is open as GRID appears in the headset, the launcher closes it once; you can open it again at any time. `grid.exe` is never changed. Your saves are left alone unless you change careers on the Career page, and every such change can be undone.
 
 With an NVIDIA card there is one more thing. The driver keeps a file with GRID's shaders, and once that has grown too large, GRID has no room left for a race. The launcher then deletes it before GRID starts, and the driver makes it anew.
 

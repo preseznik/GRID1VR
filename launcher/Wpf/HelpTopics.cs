@@ -114,7 +114,7 @@ internal static class HelpTopics
             A shifter with a place for every gear works when GRID's gears are set to manual.
 
             ## Telemetry
-            GRID can tell other programs how fast you go, the gear, the pedals and the forces on the car: for a motion seat, a dashboard on a second screen or shakers under the seat. It does not send the engine's revs. Tick **Send telemetry while GRID runs** and choose GRID or a Codemasters game in the other program. If that program runs on another PC or a phone, enter that device's address. GRID sends to one place only: with a D-BOX seat that GRID itself moves, leave this off.
+            GRID can tell other programs how fast you go, the gear, the pedals and the forces on the car: for a motion seat, a dashboard on a second screen or shakers under the seat. It does not send the engine's revs. With **Advanced** on, tick **Send telemetry while GRID runs** on this page and choose GRID or a Codemasters game in the other program. If that program runs on another PC or a phone, enter that device's address. GRID sends to one place only: with a D-BOX seat that GRID itself moves, leave this off.
             """),
         new("System", "System", _ => """
             ## Headset software

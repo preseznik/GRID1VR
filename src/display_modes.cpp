@@ -230,7 +230,7 @@ void Install(IDirect3D9* d3d) noexcept {
     for(const auto& hook : hooks)
         if(status == MH_OK) status = hook.target ? MH_CreateHook(hook.target, hook.detour, hook.real) : MH_ERROR_FUNCTION_NOT_FOUND;
     for(const auto& hook : hooks)
-        if(status == MH_OK) status = MH_EnableHook(hook.target);
+        if(status == MH_OK) status = MH_QueueEnableHook(hook.target);
     Log("display modes: %s", status == MH_OK ? "offered by the mod" : MH_StatusToString(status));
     if(const Memory* memory = ForBuild(kVideoMemory)) {
         SwapSlot(&memory->all, "display modes: video memory", &HookVideoMemory<0>, &realMemory[0]);

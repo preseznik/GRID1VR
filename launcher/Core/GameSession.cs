@@ -54,9 +54,12 @@ internal static class GameSession
     public const string EnvironmentFile = "GRID1VR_Session.env";
     private const string LauncherExe = "GRID1VR.exe"; // the only name session_file.cpp accepts as the file's writer
 
-    // How long Steam gets to start GRID. A GRID that ends within the window without having drawn has not
-    // really started: one started here was handed to Steam by SteamStub.
-    private static readonly TimeSpan SteamStartWait = TimeSpan.FromSeconds(60);
+    // How long Steam gets to start GRID, and when the player is told to look at Steam. Before the first start of a
+    // GRID that has just been installed Steam runs OpenAL's setup, which waits for the player.
+    internal static TimeSpan SteamStartWait { get; set; } = TimeSpan.FromMinutes(5);
+    internal static TimeSpan SteamQuiet { get; set; } = TimeSpan.FromSeconds(15);
+    // A GRID that ends within the window without having drawn has not really started: one started here was
+    // handed to Steam by SteamStub.
     private static readonly TimeSpan HandOffWindow = TimeSpan.FromSeconds(8);
     // GRID ends and starts itself again after some changes to its graphics options. The new copy is there
     // before the old one has ended.
@@ -380,7 +383,13 @@ internal static class GameSession
                     journal = journal with { ProcessId = process.Id };
                     journal.Save();
                     report(SessionStage.Running, "GRID is running. Quit the game as usual to finish.");
-                    await process.Ended();
+                    using (var over = new CancellationTokenSource())
+                    {
+                        var dashboard = request.Vr ? Task.Run(() => SteamVrDashboard.Watch(request.Runtime, () => ProxyLog(logFolder), note, over.Token), CancellationToken.None) : Task.CompletedTask;
+                        await process.Ended();
+                        over.Cancel();
+                        await dashboard;
+                    }
                     var code = process.ExitCode;
                     note($"GRID exited with code {code} after {clock.Elapsed.TotalSeconds:0} s.");
                     var next = await GameInstall.NextCopy(game, process.Id, RestartWait);
@@ -392,7 +401,7 @@ internal static class GameSession
                         report(SessionStage.Starting, "Steam is starting GRID…");
                         journal = journal with { ProcessId = 0 }; // it is yet to come
                         journal.Save();
-                        next = await GameInstall.NextCopy(game, process.Id, SteamStartWait, cancel);
+                        next = await FromSteam(game, process.Id, text => report(SessionStage.Starting, text), cancel);
                         if (next is null) cancel.ThrowIfCancellationRequested();
                         if (next is null) throw new IOException($"GRID closed at once (exit code {code}) and Steam did not start it. Start GRID once from Steam, then launch again. Open logs has the details.");
                     }
@@ -537,16 +546,19 @@ internal static class GameSession
         return [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes(text.ToString())];
     }
 
-    // The GRID that Steam starts from this folder.
+    // The GRID that Steam starts from this folder, not the one that has ended. Null: none in that time.
+    private static async Task<RunningGame?> FromSteam(string game, int ended, Action<string> report, CancellationToken cancel)
+    {
+        var process = await GameInstall.NextCopy(game, ended, SteamQuiet, cancel);
+        if (process is not null || cancel.IsCancellationRequested) return process;
+        report("Waiting for Steam to start GRID. If Steam or a setup asks you something, answer that first.");
+        return await GameInstall.NextCopy(game, ended, SteamStartWait, cancel);
+    }
+
     private static async Task<RunningGame> SteamStart(string game, Action<string> report, Action<string> note, CancellationToken cancel)
     {
         if (Steam.Launch(GameInstall.SteamAppId, note) is { } problem) throw new IOException(problem);
-        var process = await GameInstall.NextCopy(game, -1, TimeSpan.FromSeconds(15), cancel);
-        if (process is null && !cancel.IsCancellationRequested)
-        {
-            report("Waiting for Steam to start GRID. If Steam asks you something, answer it in Steam's own window.");
-            process = await GameInstall.NextCopy(game, -1, SteamStartWait, cancel);
-        }
+        var process = await FromSteam(game, -1, report, cancel);
         if (process is null) cancel.ThrowIfCancellationRequested(); // one that is there by now is followed all the same
         return process ?? throw new IOException("Steam did not start GRID. Start it once from Steam to see why, then launch again.");
     }

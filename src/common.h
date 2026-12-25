@@ -40,7 +40,7 @@ struct Config {
     unsigned wheelRotation{}; // GRID1VR_WHEEL_ROTATION (20..2520): how far the player's own wheel turns from one end to the other, in degrees; the cockpit's turns with it; 0 the game's
     bool levelCamera{true};   // GRID1VR_LEVEL_CAMERA=0: the cockpit's camera looks down as GRID's does, 3 to 10 degrees
     bool exposure{true};      // GRID1VR_EXPOSURE=0: the brightness goes by all an eye sees, not by what GRID's own camera shows
-    bool cockpitPanels{true}; // GRID1VR_COCKPIT_PANELS=0: a car interior's panels that are made to be seen from outside only stay open
+    unsigned cockpitPanels{25}; // GRID1VR_COCKPIT_PANELS (0..100): how bright a car interior's panels that are made to be seen from outside only are from their back; 0: they stay open
     unsigned nearCm{};        // GRID1VR_NEAR_CM (1..9): the car interior's near plane in VR; 0 the game's
     bool probe{};             // GRID1VR_PROBE=1, test builds only: log the game's render targets, cameras and passes
     unsigned eyePercent{100}; // GRID1VR_EYE_PERCENT (50..150): eye images at this share of the runtime's size

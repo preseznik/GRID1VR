@@ -458,7 +458,7 @@ HRESULT STDMETHODCALLTYPE HookLockIndices(void* buffer, UINT offset, UINT length
 
 bool Hook(void* object, unsigned slot, void* detour, void** real) {
     void* target = (*static_cast<void***>(object))[slot];
-    return MH_CreateHook(target, detour, real) == MH_OK && MH_EnableHook(target) == MH_OK;
+    return MH_CreateHook(target, detour, real) == MH_OK && MH_QueueEnableHook(target) == MH_OK;
 }
 
 } // namespace

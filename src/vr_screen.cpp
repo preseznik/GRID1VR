@@ -1,4 +1,5 @@
 #include "vr_screen.h"
+#include "blit_shader.h"
 #include "head_sound.h"
 #include "settings_panel.h"
 #include "player_files.h"
@@ -331,6 +332,7 @@ bool PrepareDevices() {
     DXGI_ADAPTER_DESC1 desc{};
     s.adapter->GetDesc1(&desc);
     wcsncpy_s(adapterName, desc.Description, _TRUNCATE);
+    perf::HeadsetOn(desc.AdapterLuid);
     Log("VR adapter: %ls (LUID %08lx:%08lx), runtime minimum feature level %x", desc.Description,
         desc.AdapterLuid.HighPart, desc.AdapterLuid.LowPart, requirements.minFeatureLevel);
 #ifdef GRID1VR_TEST_HOOKS
@@ -398,36 +400,6 @@ bool PrepareDevices() {
     CloseHandle(fenceHandle);
     return CheckHr(opened, "open shared fence");
 }
-
-// Full-screen triangle that copies the game's pixels and forces alpha to 1: the game leaves
-// arbitrary alpha in its render targets, and a runtime may honour it.
-constexpr char kBlitHlsl[] = R"(
-Texture2D<float4> source : register(t0);
-float4 vs(uint id : SV_VertexID) : SV_Position {
-    float2 p = float2((id << 1) & 2, id & 2);
-    return float4(p * float2(2, -2) + float2(-1, 1), 0, 1);
-}
-float4 ps(float4 position : SV_Position) : SV_Target {
-    return float4(source.Load(int3(position.xy, 0)).rgb, 1);
-}
-float3 decode(float3 c) { return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4); }
-float4 psSrgb(float4 position : SV_Position) : SV_Target {
-    return float4(decode(source.Load(int3(position.xy, 0)).rgb), 1);
-}
-// The HUD image: its colours are multiplied by how much they cover; light that is only added covers nothing
-// (hud_blend.h). GRID lays its HUD over the picture in the screen's values, a headset's software in linear
-// light, where dark parts come out thinner and bright edges thicker. This cover looks the same as GRID's
-// over black and over white.
-float cover(float4 c) { return 1 - dot(decode(min(c.rgb + 1 - c.a, 1)) - decode(c.rgb), 1.0 / 3); }
-float4 psAlpha(float4 position : SV_Position) : SV_Target {
-    const float4 c = source.Load(int3(position.xy, 0));
-    return float4(c.rgb, cover(c));
-}
-float4 psAlphaSrgb(float4 position : SV_Position) : SV_Target {
-    const float4 c = source.Load(int3(position.xy, 0));
-    return float4(decode(c.rgb), cover(c));
-}
-)";
 
 bool CompileBlit() {
     auto compile = [](const char* entry, const char* target, ComPtr<ID3DBlob>& code) {
@@ -572,7 +544,7 @@ void WaitForGpu() {
     }
 }
 
-void Blit(Plane& plane, uint32_t index) {
+void Blit(Plane& plane, uint32_t index, ID3D11ShaderResourceView* hud) {
     ID3D11RenderTargetView* target = plane.targets[index].Get();
     const D3D11_VIEWPORT viewport{0, 0, float(plane.width), float(plane.height), 0, 1};
     s.context->OMSetRenderTargets(1, &target, nullptr);
@@ -586,9 +558,11 @@ void Blit(Plane& plane, uint32_t index) {
     s.context->PSSetShader(shader.Get(), nullptr, 0);
     ID3D11ShaderResourceView* view = plane.view.Get();
     s.context->PSSetShaderResources(0, 1, &view);
+    s.context->VSSetShaderResources(1, 1, &hud);
     s.context->Draw(3, 0);
     ID3D11ShaderResourceView* none = nullptr;
-    s.context->PSSetShaderResources(0, 1, &none); // the shared texture is written again next frame
+    s.context->PSSetShaderResources(0, 1, &none); // the shared textures are written again next frame
+    s.context->VSSetShaderResources(1, 1, &none);
     s.context->OMSetRenderTargets(0, nullptr, nullptr);
 }
 
@@ -634,6 +608,8 @@ bool CopyPlanes(Plane* const* planes, unsigned count) {
     ID3D12Fence* fences[] = {s.fence12.Get()};
     for(unsigned i = 0; i < count; ++i) s.on12->ReturnUnderlyingResource(planes[i]->texture.Get(), 1, &value, fences);
 
+    ID3D11ShaderResourceView* hud = nullptr;
+    for(unsigned i = 0; i < count; ++i) if(planes[i]->keepAlpha) hud = planes[i]->view.Get();
     bool all = true, waited = false;
     for(unsigned i = 0; i < count; ++i) {
         uint32_t index = 0;
@@ -643,7 +619,7 @@ bool CopyPlanes(Plane* const* planes, unsigned count) {
         if(ready) {
             if(!waited) s.context->Wait(s.fence11.Get(), value);
             waited = true;
-            Blit(*planes[i], index);
+            Blit(*planes[i], index, hud);
         }
         XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
         Check(xrReleaseSwapchainImage(planes[i]->swapchain, &release), "release image");

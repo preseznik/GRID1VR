@@ -85,7 +85,7 @@ constexpr struct {
     {"steady", [](Config& c, int v) { c.steadyCockpit = v != 0; }},
     {"near", [](Config& c, int v) { c.nearCm = unsigned(v); }},
     {"tilt", [](Config& c, int v) { c.levelCamera = v == 0; }}, // 1 as GRID has it
-    {"panels", [](Config& c, int v) { c.cockpitPanels = v != 0; }},
+    {"panels", [](Config& c, int v) { c.cockpitPanels = unsigned(v); }},
     {"light", [](Config& c, int v) { c.exposure = v != 0; }},
     {"lift", [](Config&, int v) { exposure::Tell(v); }}, // how much GRID brightens the picture, so many times into the log
     {"mirror", [](Config& c, int v) { c.mirror = unsigned(v); }},
