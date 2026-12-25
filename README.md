@@ -1,88 +1,75 @@
 # GRID 1 VR
 
-Race Driver: GRID (Codemasters, 2008) in a VR headset, through OpenXR.
+Play Race Driver: GRID (2008) in your VR headset. You sit in the car with the race around you in 3D. Menus, replays and chase cameras are on a big screen in front of you.
 
-In the car the race is around you in 3D, and you look around by turning your head. GRID's menus, its chase cameras and replays are on a large flat screen in front of you.
+**[Download the newest version](https://github.com/preseznik/GRID1VR/releases)**
 
-This is the first version. It has been tested with a simulated headset, not with a real one yet.
+This is the first version, and it is Experimental: it has only been tested with a simulated headset so far.
 
 ## What you need
 
-- Race Driver: GRID from Steam, version 1.30, unmodified. The game is not included.
-- 64-bit Windows 11, or Windows 10 from version 2004 on, and a graphics card with Direct3D 12.
-- A headset whose OpenXR software has a 32-bit part: Virtual Desktop, SteamVR or Meta Quest Link.
+- Race Driver: GRID from Steam, version 1.30, unmodified
+- 64-bit Windows 11, or Windows 10 from version 2004 on
+- A graphics card with Direct3D 12
+- A headset connected through Virtual Desktop, SteamVR or Meta Quest Link
 
-## Install
+## Get started
 
-Download the newest version from [Releases](https://github.com/preseznik/GRID1VR/releases). Run `GRID1VR-<version>-Setup.exe`, or unpack `GRID1VR-<version>.zip` into any folder. Neither touches the game's folder.
+1. Run the installer, or unpack the ZIP into any folder.
+2. Connect your headset to the PC.
+3. Open GRID 1 VR and click **Launch VR**.
+4. Choose a race as you always do. In the car, look straight ahead and press **Ctrl+Delete** to centre the view.
 
-## Drive
+Quit GRID as usual. The launcher then puts the original files back.
 
-1. Start your headset's software on the PC and connect the headset.
-2. Open GRID 1 VR and click **Launch VR**. It starts GRID through Steam, and Steam too if it is not running.
-3. Choose a race as you always do. It starts in the cockpit, and straight ahead is where you look at that moment.
-4. Sit as you drive, look straight ahead and press **Ctrl+Delete** to centre the view again. If you sit too low or too far back, press **Tab** and move the seat.
-5. Quit GRID as usual. The launcher then puts the original files back.
+## More in the launcher
 
-To skip the menus, choose **Straight in a race** under **Drive** in the launcher, and then the discipline, car, track, laps, opponents and difficulty. GRID goes straight into that race of its Race Day, and closes when you leave it.
+- **Drive**: go straight into a race, without GRID's menus.
+- **Graphics**: after your first drive, let **Recommend for this PC** find the right settings.
+- **Cockpit**: place the seat, the race HUD and the menu screen.
+- **Controls**: set up wheels, pedals and shifters that GRID does not know, force feedback and keys.
+- **Career**: keep several careers side by side.
 
-**Launch on the monitor** starts GRID without VR.
+**Help** in the launcher explains every page.
 
 ## Keys
 
 | Key | What it does |
 | --- | --- |
-| Ctrl+Delete | Recentre: the seat in the car, the menu screen everywhere else |
-| Tab, or the right stick pressed on an Xbox controller | Settings panel for the seat, the race HUD and the menu screen. The race waits while it is open, except a race against people online. |
-| Ctrl with the numpad | Move the seat: 8 and 2 forward and back, 4 and 6 to the sides, 9 and 3 up and down, 5 back to its usual place |
-| F9 | The race in 3D or on the flat screen |
-| Ctrl+F | Frame rate |
-| Ctrl+F12 | 3D screenshot, both eyes side by side, saved in `Pictures\GRID 1 VR` |
+| Ctrl+Delete | Centre the view |
+| Tab (Xbox controller: press the right stick) | Move the seat, the race HUD and the menu screen |
+| F9 | Switch between 3D and the flat screen |
+| Ctrl+F | Show the frame rate |
+| Ctrl+F12 | Take a 3D photo, saved in `Pictures\GRID 1 VR` |
 
-You can change all but the numpad under **Controls**, and give recentring and F9 a button on your wheel or controller.
-
-## Settings
-
-- **Graphics**: resolution per eye, quality and antialiasing in VR. After a first drive, **Recommend for this PC** sets them by how it ran.
-- **Cockpit**: a seat for each car, a steady camera, the race HUD and the parts of it you want to see, the menu screen, and GRID's steering wheel turning as far as your own. Sounds stay in place when you turn your head; turn that off if you listen through loudspeakers in the room.
-- **Controls**: keys, force feedback and rumble, telemetry, and wheels, pedals and shifters that GRID does not know, several devices together too.
-- **Career**: several GRID careers side by side.
-- **System**: which headset software to use, OpenXR add-ons to keep out of GRID, settings profiles.
-
-**Help** in the launcher explains each page.
+You can change them on the **Controls** page.
 
 ## If something goes wrong
 
-- **GRID runs on the monitor only.** The launcher says why. Most often the headset was not connected. If it was, choose your headset's software by name under **System**.
-- **VR ends in the middle of a race.** If the headset's software closes or loses the headset, GRID goes on on the monitor. Quit it and launch again for VR.
-- **It does not run smoothly.** Lower the resolution per eye first, then the antialiasing.
-- **GRID closes by itself.** It does that when a cheating tool such as Cheat Engine is open on the PC. Close it before you play.
-- **Another mod has its own `d3d9.dll` in the game's folder.** GRID 1 VR needs that place and does not overwrite the file. Move it out while you play in VR.
-- **After a crash or a power cut**, click **Restore original files**, or launch again, which does it first.
-- **The launcher's window does not open.** Open it again. If the graphics driver was the reason, it now draws the window without the graphics card.
+| What happens | What to do |
+| --- | --- |
+| GRID is only on the monitor | Connect the headset, then launch again. If that does not help, choose your headset's software on the **System** page. |
+| It stutters | On the **Graphics** page, lower the resolution first, then the antialiasing. |
+| VR stops during a race | The PC lost the headset. Quit GRID and launch again. |
+| GRID closes by itself | Close Cheat Engine and similar tools. GRID quits when it finds one. |
+| Another mod is in the way | Move its `d3d9.dll` out of GRID's folder while you play in VR. |
+| The PC crashed while you played | Click **Restore original files**, or just launch again. |
+| The launcher's window does not open | Open it again. The second time it works without the graphics card. |
 
-For a bug report, **Open logs** has the newest session. Attach `launcher.log`, `proxy.log` and, after a crash, the `.dmp` file. If GRID stutters or looks wrong, tick **Write more into the logs** under **System** first, then drive once more.
+Something else? [Report it](https://github.com/preseznik/GRID1VR/issues). Click **Open logs** and attach `launcher.log` and `proxy.log`, after a crash the `.dmp` file too.
 
 ## What it changes on your PC
 
-While GRID runs from here, the game's folder has two more files, `d3d9.dll` and `GRID1VR_Session.env`, and a few of GRID's graphics settings are set for VR. With SteamVR, its theater screen for games is off too, because SteamVR would open it for GRID. All of this is undone when GRID closes, also when you close the launcher first. If SteamVR's dashboard is open as GRID appears in the headset, the launcher closes it once; you can open it again at any time. `grid.exe` is never changed. Your saves are left alone unless you change careers on the Career page, and every such change can be undone.
-
-With an NVIDIA card there is one more thing. The driver keeps a file with GRID's shaders, and once that has grown too large, GRID has no room left for a race. The launcher then deletes it before GRID starts, and the driver makes it anew.
-
-GRID 1 VR keeps its own settings and logs in `%LOCALAPPDATA%\GRID1VR`.
+- **GRID's folder** has two extra files while you play, and some graphics settings are set for VR. All of it is undone when GRID closes. `grid.exe` is never changed.
+- **Your saves** are only touched if you switch careers in the launcher, and you can undo that.
+- **SteamVR**: its theater screen stays off while you play, and its dashboard is closed once when GRID appears.
+- **NVIDIA**: GRID's shader cache is deleted when it gets too large for the game. The driver makes a new one.
+- **Settings and logs** are in `%LOCALAPPDATA%\GRID1VR`.
 
 ## Build
 
-Needs Visual Studio with the C++ x86 tools, Python 3 and the .NET 10 SDK.
-
-```powershell
-pwsh -File tools\build.ps1
-```
-
-This builds the 32-bit renderer (`d3d9.dll`) and the launcher, `launcher\bin\Release\net10.0-windows\win-x64\GRID1VR.exe`. `tools\package.ps1` makes the installer and the zip.
-
-The renderer runs the game's Direct3D 9 on Windows' Direct3D 12 and hands the pictures to the headset through OpenXR. It draws the race once for each eye, from the same moment of the game. It attaches to GRID through the tables of functions the game's engine calls, so no byte of the game's code changes. In a `grid.exe` it does not know it does none of this.
+You need Visual Studio with the C++ x86 tools, Python 3 and the .NET 10 SDK. `pwsh -File tools\build.ps1` builds everything, and `tools\package.ps1` makes the installer and the ZIP with Inno Setup 7.
 
 ## Licences
 
-GRID 1 VR uses the OpenXR loader, MinHook, JsonCpp and .NET; their licences are in the `licenses` folder. It is made by fans, and has nothing to do with Codemasters or EA.
+Made by fans, with no connection to Codemasters or EA. The game is not included. GRID 1 VR uses the OpenXR loader, MinHook, JsonCpp and .NET; their licences are in the `licenses` folder.
