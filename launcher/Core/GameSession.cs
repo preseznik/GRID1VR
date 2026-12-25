@@ -59,8 +59,8 @@ internal static class GameSession
     internal static TimeSpan SteamStartWait { get; set; } = TimeSpan.FromMinutes(5);
     internal static TimeSpan SteamQuiet { get; set; } = TimeSpan.FromSeconds(15);
     // A GRID that ends within the window without having drawn has not really started: one started here was
-    // handed to Steam by SteamStub.
-    private static readonly TimeSpan HandOffWindow = TimeSpan.FromSeconds(8);
+    // handed to Steam by SteamStub, or what protects another copy starts the game as a second program.
+    private static readonly TimeSpan HandOffWindow = TimeSpan.FromSeconds(8), SecondStart = TimeSpan.FromSeconds(5);
     // GRID ends and starts itself again after some changes to its graphics options. The new copy is there
     // before the old one has ended.
     private static readonly TimeSpan RestartWait = TimeSpan.FromMilliseconds(600);
@@ -247,9 +247,9 @@ internal static class GameSession
         var here = SessionJournal.PathFor(game);
         if (SessionJournal.All(game).Any(journal => journal.Settings.Count > 0 && !journal.Away || (journal.Settings.Count > 0 || journal.Files.Count > 0) && SessionJournal.PathFor(journal.Game) == here))
             throw new IOException("An earlier session is not put back yet, so GRID was not started. " + string.Join(" ", leftovers));
-        var build = await Task.Run(() => (Known: GameInstall.KnownBuild(game, out var hash), Hash: hash), cancel);
-        note($"{GameInstall.ExeName} sha256 {build.Hash}: {build.Known?.Name ?? "unknown build"}");
-        if (build.Known is null && request.Vr) throw new IOException(GameInstall.UnknownBuildText);
+        var (build, hash) = await Task.Run(() => (GameInstall.Build(game, out var hash), hash), cancel);
+        note($"{GameInstall.ExeName} sha256 {hash}: GRID {build.Name}");
+        if (build.Vr == VrSupport.No && request.Vr) throw new IOException(GameInstall.OtherVersionText);
         var target = SessionJournal.CheckRelative(game, ProxyName);
         void NoOther()
         {
@@ -259,10 +259,10 @@ internal static class GameSession
         NoOther();
 
         // Steam starts the copy it installed; any other is started here.
-        var throughSteam = GameInstall.InSteamLibrary(game);
-        if (build.Known is { Steam: true } && !throughSteam && !SteamLibrary.ClientAbove(game))
+        var throughSteam = build.Steam && GameInstall.InSteamLibrary(game);
+        if (build.Steam && !throughSteam && !SteamLibrary.ClientAbove(game))
             throw new IOException($"This is GRID's Steam version, but {game} is not where Steam installed it, and it starts from nowhere else. Choose the folder in your Steam library.");
-        if (build.Known?.Steam ?? throughSteam)
+        if (build.Steam)
         {
             report(SessionStage.Steam, "Checking Steam…");
             if (await Task.Run(() => Steam.Ensure(note, text => report(SessionStage.Steam, text), cancel)) is { } steamProblem) throw new IOException(steamProblem);
@@ -324,7 +324,9 @@ internal static class GameSession
             catch (UnauthorizedAccessException error)
             {
                 note(error.Message);
-                throw new IOException($"Windows does not let GRID 1 VR write into the game folder, {game}. Controlled folder access or the folder's permissions stop it: allow GRID1VR.exe there, then launch again.");
+                throw new IOException($"Windows does not let GRID 1 VR write into the game folder, {game}. " + (FolderAccess.CanAdd(game)
+                    ? "Controlled folder access in Windows Security stops it: allow GRID1VR.exe there, then launch again."
+                    : "Click Allow in GRID 1 VR's window, then launch again."));
             }
         }
         void Place()
@@ -372,7 +374,7 @@ internal static class GameSession
             StartGuard(game, journal.StartedUtc, logFolder, note);
             report(SessionStage.Starting, throughSteam ? "Steam is starting GRID…" : "Starting GRID…");
             var process = throughSteam ? await SteamStart(game, text => report(SessionStage.Starting, text), note, cancel)
-                                       : Started(Process.Start(StartInfo(game, environment)));
+                                       : StartHere(game, environment);
             try
             {
                 if (request.Vr) (asked, RunningVr) = (request, logFolder);
@@ -397,13 +399,14 @@ internal static class GameSession
                     else if (copies == 1 && ending != process.Id && clock.Elapsed < HandOffWindow && !GameReached(logFolder))
                     {
                         if (throughSteam) throw new IOException($"GRID closed at once (exit code {code}). Start it once from Steam to see what is wrong; Open logs has the details.");
-                        note("GRID closed at once, as when SteamStub hands the start to Steam; waiting for the GRID Steam starts.");
-                        report(SessionStage.Starting, "Steam is starting GRID…");
+                        note(build.Steam ? "GRID closed at once, as when SteamStub hands the start to Steam; waiting for the GRID Steam starts." : "GRID closed at once; waiting for a second one.");
+                        report(SessionStage.Starting, build.Steam ? "Steam is starting GRID…" : "Waiting for GRID…");
                         journal = journal with { ProcessId = 0 }; // it is yet to come
                         journal.Save();
-                        next = await FromSteam(game, process.Id, text => report(SessionStage.Starting, text), cancel);
+                        next = build.Steam ? await FromSteam(game, process.Id, text => report(SessionStage.Starting, text), cancel) : await GameInstall.NextCopy(game, process.Id, SecondStart, cancel);
                         if (next is null) cancel.ThrowIfCancellationRequested();
-                        if (next is null) throw new IOException($"GRID closed at once (exit code {code}) and Steam did not start it. Start GRID once from Steam, then launch again. Open logs has the details.");
+                        if (next is null) throw new IOException(build.Steam ? $"GRID closed at once (exit code {code}) and Steam did not start it. Start GRID once from Steam, then launch again. Open logs has the details."
+                            : $"GRID closed at once (exit code {code}). Start it once without GRID 1 VR to see what is wrong; Open logs has the details.");
                     }
                     if (next is null) break;
                     process.Dispose();
@@ -429,9 +432,17 @@ internal static class GameSession
         finally { held?.Dispose(); }
     }
 
-    private static RunningGame Started(Process? process)
+    private static RunningGame StartHere(string game, Dictionary<string, string> environment)
     {
-        using (process) return (process is null ? null : RunningGame.Of(process.Id)) ?? throw new IOException("GRID did not start.");
+        try
+        {
+            using var process = Process.Start(StartInfo(game, environment));
+            return (process is null ? null : RunningGame.Of(process.Id)) ?? throw new IOException("GRID did not start.");
+        }
+        catch (System.ComponentModel.Win32Exception error) when (error.NativeErrorCode == 740) // elevation required
+        {
+            throw new IOException("Windows starts this GRID as administrator only, and the headset's software may not reach it then. Right-click grid.exe, choose Properties and Compatibility, untick \"Run this program as an administrator\", then launch again.");
+        }
     }
 
     private static ProcessStartInfo StartInfo(string game, Dictionary<string, string> environment)
@@ -672,16 +683,25 @@ internal static class GameSession
     {
         if (!File.Exists(Path.Combine(logFolder, "proxy.log")))
             return File.Exists(proxy)
-                ? $"The renderer ({ProxyName}) did not load into GRID, so the game ran without it. An antivirus may have blocked it: allow {ProxyName} from the GRID1VR folder, then launch again."
+                ? $"GRID closed without having used the renderer ({ProxyName}). If the game did run, an antivirus may have blocked it: allow {ProxyName} from the GRID1VR folder, then launch again."
                 : $"The renderer ({ProxyName}) was removed from the game folder while GRID ran, often by an antivirus. Allow it there, then launch again.";
-        return request.Vr ? VrProblem(ProxyLog(logFolder), request.Runtime, request.Renderer) : null;
+        return request.Vr ? VrProblem(ProxyLog(logFolder), request.Runtime, request.Renderer) ?? NoStereo(ProxyLog(logFolder)) : null;
     }
 
-    // The renderer logs "VR disabled: <why>" when OpenXR did not start; the game then ran on the monitor only.
+    // The renderer compares each place in GRID's program that it needs for 3D (src/stereo.cpp). One was not the same.
+    internal static string? NoStereo(string[] lines) => lines.Any(line => line.Contains("stereo: not available", StringComparison.Ordinal))
+        ? "The races were not in 3D: this copy of GRID differs from the version 1.30 that GRID 1 VR knows. Report it and attach proxy.log from Open logs." : null;
+
+    // The renderer says when GRID's program is not the one it knows (src/host.cpp), and logs "VR disabled: <why>" when OpenXR did
+    // not start; the game then ran on the monitor only.
     // addons: the OpenXR add-ons on this PC (looked up when not given).
     internal static string? VrProblem(string[] lines, string runtime, IReadOnlyDictionary<string, string> environment, IReadOnlyList<VrApiLayer>? addons = null)
     {
         static string Text(string line) => line.IndexOf("] ", StringComparison.Ordinal) is var at and >= 0 ? line[(at + 2)..].Trim() : line.Trim();
+        if (lines.Any(line => line.Contains("grid.exe build not recognised: no game hooks, and no VR", StringComparison.Ordinal)))
+            return "VR did not start, so GRID ran on the monitor only: " + (lines.Any(line => line.Contains("Windows has loaded GRID at ", StringComparison.Ordinal))
+                ? "a setting of Windows loads GRID at another place than usual. In Windows Security, open App & browser control and Exploit protection, and turn \"Force randomization for images\" off for grid.exe."
+                : "this copy is not the version 1.30 that GRID 1 VR knows. If it is an older one, install the official patch 1.3. If it is 1.30, report it and attach proxy.log from Open logs.");
         if (lines.FirstOrDefault(line => line.Contains("VR disabled:", StringComparison.Ordinal)) is not { } disabled)
             return lines.Any(line => line.Contains("VR ended: the headset's software closed it", StringComparison.Ordinal))
                 ? "VR ended while GRID ran: the headset's PC software closed it. GRID went on on the monitor only. Check that the headset is connected and that software is running, then launch again." : null;

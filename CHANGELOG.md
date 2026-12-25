@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1
+
+- **GRID does not have to be from Steam any more.** A copy from a disc or another store should work in VR too. It has to be version 1.30; an older one becomes that with the official patch 1.3. This is only tested with GRID from Steam, so please report how yours runs.
+- **GRID in Program Files**: click Allow once, and the launcher can use GRID's folder.
+
 ## 0.1.0
 
 The first version: Race Driver: GRID in VR. It is Experimental, because it has only been tested with a simulated headset so far.

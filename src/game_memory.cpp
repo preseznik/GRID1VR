@@ -123,6 +123,7 @@ void FromTest() {
 
 // The game's code is readable now and none of it has run yet but the start of its main function.
 void Begin() {
+    RecogniseGame();
     if(!GetHost().supported || !build::MatchesAll("memory", ForBuild(kReserve), 1)) return;
 #ifdef GRID1VR_TEST_HOOKS
     FromTest();

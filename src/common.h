@@ -97,14 +97,21 @@ bool SessionFromFile() noexcept;
 // The process this DLL was loaded into.
 struct Host {
     bool isGame{};          // main module is named grid.exe
-    bool supported{};       // its SHA-256 is a build listed in game_build.h
+    bool supported{};       // it is a build listed in game_build.h
     int build = -1;         // which one (build::Id), -1 none
+    bool knownFile{};       // told by the file's SHA-256; else by its program (RecogniseGame)
+    unsigned sameSamples{}; // then: as many samples of that are a known build's (game_code.h)
     char sha256[65]{};
     uintptr_t imageBase{}, imageEnd{};
     uintptr_t textBegin{}, textEnd{};
     wchar_t path[MAX_PATH]{};
 };
 const Host& GetHost() noexcept;
+// Looks at the program itself when the file is not a known one: where its code can first be read, before
+// any part of the mod asks what is supported.
+void RecogniseGame() noexcept;
+// No VR after all, as if the player had not asked for it: decided before the game has its Direct3D.
+void StayOnMonitor() noexcept;
 // A file in the folder the launcher keeps its settings in (GRID1VR_DATA_DIR, else
 // %LOCALAPPDATA%\GRID1VR), which is made when it is not there. False if there is none.
 bool DataFile(const wchar_t* name, wchar_t (&path)[MAX_PATH]) noexcept;

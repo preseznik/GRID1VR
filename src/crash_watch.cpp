@@ -44,16 +44,10 @@ void Where(const void* address, char (&out)[MAX_PATH + 16]) {
     }
 }
 
-// How far the list of the memory left out has got.
-struct LeftOut {
-    bool game = false;
-    const BYTE* next = nullptr;
-};
-
 // What goes into a small dump. Data only of GRID and of this renderer: the graphics driver's alone is 15 MB.
 // And not the code around where each thread stands and where it crashed, as Windows has it: GRID's is encrypted
-// on disk, and does not belong into a file that players pass on. Nor does code that belongs to no file, such as
-// what Steam's wrapper around GRID puts into memory.
+// on disk, and does not belong into a file that players pass on, whatever part of the program holds it. Nor does
+// code that belongs to no file, such as what Steam's wrapper around GRID puts into memory.
 BOOL CALLBACK Choose(void* parameter, PMINIDUMP_CALLBACK_INPUT input, PMINIDUMP_CALLBACK_OUTPUT output) {
     if(!input || !output) return FALSE;
     switch(input->CallbackType) {
@@ -69,20 +63,15 @@ BOOL CALLBACK Choose(void* parameter, PMINIDUMP_CALLBACK_INPUT input, PMINIDUMP_
         output->ThreadWriteFlags &= ~ULONG(ThreadWriteInstructionWindow);
         return TRUE;
     case RemoveMemoryCallback: { // asked until there is no more to leave out
-        LeftOut& leftOut = *static_cast<LeftOut*>(parameter);
-        const Host& host = GetHost();
-        if(!leftOut.game && host.textEnd > host.textBegin) {
-            leftOut.game = true;
-            output->MemoryBase = host.textBegin;
-            output->MemorySize = ULONG(host.textEnd - host.textBegin);
-            return TRUE;
-        }
+        auto& next = *static_cast<const BYTE**>(parameter); // how far that has got
         constexpr DWORD kCode = PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
-        for(MEMORY_BASIC_INFORMATION m; VirtualQuery(leftOut.next, &m, sizeof m);) {
+        for(MEMORY_BASIC_INFORMATION m; VirtualQuery(next, &m, sizeof m);) {
             const auto begin = static_cast<const BYTE*>(m.BaseAddress);
-            if(uintptr_t(begin) + m.RegionSize <= uintptr_t(leftOut.next)) break; // the end of the address space
-            leftOut.next = begin + m.RegionSize;
-            if(m.State != MEM_COMMIT || m.Type == MEM_IMAGE || !(m.Protect & kCode)) continue;
+            if(uintptr_t(begin) + m.RegionSize <= uintptr_t(next)) break; // the end of the address space
+            next = begin + m.RegionSize;
+            const Host& host = GetHost();
+            const bool code = (m.Protect & kCode) || (uintptr_t(begin) < host.textEnd && uintptr_t(next) > host.textBegin); // GRID's may run from pages not marked as code
+            if(m.State != MEM_COMMIT || !code || (m.Type == MEM_IMAGE && uintptr_t(m.AllocationBase) != host.imageBase)) continue;
             output->MemoryBase = uintptr_t(begin);
             output->MemorySize = ULONG(m.RegionSize);
             return TRUE;
@@ -117,8 +106,8 @@ void WriteDump(const CrashWork& work) {
                   : MiniDumpWithDataSegs | MiniDumpWithIndirectlyReferencedMemory) |
         MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules);
     const ULONGLONG started = GetTickCount64();
-    LeftOut leftOut;
-    MINIDUMP_CALLBACK_INFORMATION choose{&Choose, &leftOut};
+    const BYTE* leftOutTo = nullptr;
+    MINIDUMP_CALLBACK_INFORMATION choose{&Choose, &leftOutTo};
     const BOOL ok = writeDump(GetCurrentProcess(), GetCurrentProcessId(), file, type, &exception, nullptr, fullDump ? nullptr : &choose);
     const DWORD error = ok ? 0 : GetLastError();
     LARGE_INTEGER size{};

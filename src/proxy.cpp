@@ -2,6 +2,7 @@
 #include "code_check.h"
 #include "desktop_change.h"
 #include "device_buttons.h"
+#include "game_code.h"
 #include "game_files.h"
 #include "head_sound.h"
 #include "vr_screen.h"
@@ -21,11 +22,12 @@
 #include <filesystem>
 #include <intrin.h>
 #include <mutex>
+#include <string>
 
 // GRID1VR d3d9.dll proxy. Every export of the 32-bit system d3d9.dll is forwarded; only
 // Direct3DCreate9 is intercepted. Without GRID1VR_ACTIVE=1 that call goes straight to Windows.
 //
-// grid.exe is wrapped by SteamStub: when this DLL loads, the game's code is still encrypted. The
+// Steam's grid.exe is wrapped by SteamStub: when this DLL loads, the game's code is still encrypted. The
 // game's own first Direct3DCreate9 call comes from its decrypted code, so everything that reads or
 // hooks the game waits for that call (OnGameCodeReady).
 
@@ -127,16 +129,26 @@ static LONG CALLBACK LogAccessViolation(EXCEPTION_POINTERS* info) {
 // Runs once, on the game's thread, at its first Direct3DCreate9 call.
 static void OnGameCodeReady() {
     using namespace grid1vr;
+    RecogniseGame();
     code_check::Take(); // before anything below attaches to the game
     const Config& config = GetConfig();
     const Host& host = GetHost();
     Log("GRID1VR renderer %s (d3d9.dll), built " __DATE__ " " __TIME__, RENDERER_VERSION_FULL);
-    Log("host %ls game=%d supported=%d (%s) sha256=%s image %08x-%08x text %08x-%08x", host.path, host.isGame,
-        host.supported, host.supported ? build::kKnownBuilds[host.build].name : "unknown build", host.sha256,
-        unsigned(host.imageBase), unsigned(host.imageEnd), unsigned(host.textBegin), unsigned(host.textEnd));
+    Log("host %ls game=%d supported=%d (%s%s) sha256=%s image %08x-%08x text %08x-%08x", host.path, host.isGame,
+        host.supported, host.supported ? build::kKnownBuilds[host.build].name : "unknown build", host.supported && !host.knownFile ? ", in another file" : "",
+        host.sha256, unsigned(host.imageBase), unsigned(host.imageEnd), unsigned(host.textBegin), unsigned(host.textEnd));
     {
         const auto base = reinterpret_cast<const BYTE*>(host.imageBase);
         const auto nt = reinterpret_cast<const IMAGE_NT_HEADERS32*>(base + reinterpret_cast<const IMAGE_DOS_HEADER*>(base)->e_lfanew);
+        if(host.isGame && !host.knownFile) {
+            std::string parts;
+            for(unsigned i = 0; i < nt->FileHeader.NumberOfSections; ++i) {
+                const auto name = reinterpret_cast<const char*>(IMAGE_FIRST_SECTION(nt)[i].Name); // eight characters without an end, or fewer
+                parts.append(" ").append(name, strnlen(name, IMAGE_SIZEOF_SHORT_NAME));
+            }
+            Log("grid.exe is not a file the mod knows: linked %08lx, its parts%s", nt->FileHeader.TimeDateStamp, parts.c_str());
+            Log("%u of %u samples of its program are those of %s", host.sameSamples, build::kSamples, build::kKnownBuilds[host.supported ? host.build : 0].name);
+        }
         MEMORYSTATUSEX memory{sizeof memory};
         GlobalMemoryStatusEx(&memory);
         Log("address space: %s, %llu MB for the game", (nt->FileHeader.Characteristics & IMAGE_FILE_LARGE_ADDRESS_AWARE) ? "large address aware" : "2 GB",
@@ -161,7 +173,14 @@ static void OnGameCodeReady() {
         Log("not grid.exe: observing D3D9 only");
         return;
     }
-    if(!host.supported) Log("grid.exe build not recognised: no game hooks (the virtual screen still works)");
+    if(!host.supported) {
+        if(host.imageBase != build::kCode[0].image) Log("Windows has loaded GRID at %08x, not at %08x", unsigned(host.imageBase), unsigned(build::kCode[0].image));
+        // No VR either, not even the race on a screen: with it GRID needs more than its 2 GB as it loads a race, and crashes.
+        // What saves enough memory (game_memory, graphics_memory) needs the program the mod knows.
+        const bool asked = config.vr;
+        StayOnMonitor();
+        Log("grid.exe build not recognised: no game hooks%s", asked && !config.vr ? ", and no VR" : "");
+    }
     if(SessionFromFile()) Log("settings from GRID1VR_Session.env: Steam started this copy of the game, not the launcher");
 #ifdef GRID1VR_TEST_HOOKS
     test_pad::Install();

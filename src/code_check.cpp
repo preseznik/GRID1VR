@@ -32,7 +32,7 @@ template <class F> void EachPage(F&& page) {
 } // namespace
 
 void Take() noexcept {
-    if(!GetHost().isGame) return;
+    if(!GetHost().supported) return; // another program is left alone, and parts of it may be closed
     std::lock_guard guard(lock);
     taken.clear();
     EachPage([](uintptr_t, uint64_t hash) { taken.push_back(hash); });

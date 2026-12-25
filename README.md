@@ -4,14 +4,16 @@ Play Race Driver: GRID (2008) in your VR headset. You sit in the car with the ra
 
 **[Download the newest version](https://github.com/preseznik/GRID1VR/releases)**
 
-This is the first version, and it is Experimental: it has only been tested with a simulated headset so far.
+It is Experimental: so far it has only been tested with a simulated headset.
 
 ## What you need
 
-- Race Driver: GRID from Steam, version 1.30, unmodified
+- Race Driver: GRID, version 1.30. If yours is older, install the official patch 1.3.
 - 64-bit Windows 11, or Windows 10 from version 2004 on
 - A graphics card with Direct3D 12
 - A headset connected through Virtual Desktop, SteamVR or Meta Quest Link
+
+GRID from Steam is tested. A copy from a disc or another store should work too: please [tell me](https://github.com/preseznik/GRID1VR/issues) how it goes.
 
 ## Get started
 
@@ -60,7 +62,7 @@ Something else? [Report it](https://github.com/preseznik/GRID1VR/issues). Click 
 
 ## What it changes on your PC
 
-- **GRID's folder** has two extra files while you play, and some graphics settings are set for VR. All of it is undone when GRID closes. `grid.exe` is never changed.
+- **GRID's folder** has two extra files while you play, and some graphics settings are set for VR. All of it is undone when GRID closes. `grid.exe` is never changed. If GRID is in Program Files, the launcher asks you once to let it write there.
 - **Your saves** are only touched if you switch careers in the launcher, and you can undo that.
 - **SteamVR**: its theater screen stays off while you play, and its dashboard is closed once when GRID appears.
 - **NVIDIA**: GRID's shader cache is deleted when it gets too large for the game. The driver makes a new one.

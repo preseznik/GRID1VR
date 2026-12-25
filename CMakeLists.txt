@@ -43,7 +43,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS tools/generate_ex
 
 # The proxy must never import from d3d9.dll itself (it *is* d3d9.dll): no d3d9.lib.
 add_library(d3d9 SHARED
-  src/proxy.cpp src/host.cpp src/log.cpp src/session_file.cpp src/table_hook.cpp src/device_hooks.cpp src/display_modes.cpp src/crash_watch.cpp src/code_check.cpp src/quit_watch.cpp src/diagnostics.cpp src/memory_watch.cpp src/game_memory.cpp src/graphics_memory.cpp src/desktop_change.cpp src/driver_cache.cpp
+  src/proxy.cpp src/host.cpp src/game_code.cpp src/log.cpp src/session_file.cpp src/table_hook.cpp src/device_hooks.cpp src/display_modes.cpp src/crash_watch.cpp src/code_check.cpp src/quit_watch.cpp src/diagnostics.cpp src/memory_watch.cpp src/game_memory.cpp src/graphics_memory.cpp src/desktop_change.cpp src/driver_cache.cpp
   src/vr_screen.cpp src/game_window.cpp src/window_present.cpp src/settings_panel.cpp src/player_files.cpp src/panel_picture.cpp src/letters.cpp
   src/stereo.cpp src/scene.cpp src/steady_cockpit.cpp src/view_detail.cpp src/eye_resolution.cpp
   src/wheel_rotation.cpp src/race_task.cpp src/race_camera.cpp src/race_pause.cpp src/cockpit_start.cpp

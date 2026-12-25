@@ -3,6 +3,7 @@
   <DockPanel KeyboardNavigation.TabNavigation="Local">
     <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0" KeyboardNavigation.TabNavigation="Local" KeyboardNavigation.TabIndex="1">
       <TextBox x:Name="Notice" Style="{DynamicResource Message}" MaxHeight="150" Margin="0,0,0,14" AutomationProperties.Name="Message" AutomationProperties.LiveSetting="Polite"/>
+      <Button x:Name="AllowFolder" Height="42" Margin="0,0,0,10" Content="Allow…" AutomationProperties.Name="Allow GRID 1 VR to write into the game folder" Click="AllowClick"/>
       <StackPanel x:Name="Actions">
         <StackPanel x:Name="LaunchPart">
           <Button x:Name="LaunchVr" Style="{DynamicResource LaunchVr}" Content="Launch VR" Click="LaunchVrClick"/>

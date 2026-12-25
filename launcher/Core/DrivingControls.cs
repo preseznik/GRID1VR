@@ -227,7 +227,7 @@ internal sealed class DrivingControls
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or XmlException or InvalidOperationException)
         {
-            throw new IOException($"GRID's files with its controls could not be read ({error.Message}). Turn off the launcher's own controls, or let Steam check GRID's files.", error);
+            throw new IOException($"GRID's files with its controls could not be read ({error.Message}). Turn off the launcher's own controls, or repair GRID's files (Steam can check them).", error);
         }
         if (!fits) throw new IOException("GRID has no room for so many controls. Take some of them out under Controls.");
         return files.Count > 0 ? files : null;

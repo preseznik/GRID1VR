@@ -29,6 +29,7 @@ internal sealed record LauncherNow
     public bool CanLaunch => Looked && Idle && Game.CanLaunch;
     public bool CanLaunchVr => Looked && Idle && Game.CanLaunchVr;
     public bool CanRestore => Looked && Idle && Game is { Pending: true, Running: false };
+    public bool Locked => Looked && Idle && Game is { Locked: true, Running: false, Foreign: false, State: GameState.Ready or GameState.OtherVersion };
 }
 
 // Everything inside the launcher window: navigation, the current page and the session panel. The
@@ -449,6 +450,13 @@ internal sealed partial class Shell : UserControl
     public async void Restore()
     {
         Say(await Task.Run(() => Work.Restore(GameFolder)));
+        await Look();
+    }
+
+    // Windows asks the player whether GRID's folder may be opened to them.
+    public async void AllowFolder()
+    {
+        Say(await Task.Run(() => Work.OpenFolder(GameFolder)) ?? "");
         await Look();
     }
 

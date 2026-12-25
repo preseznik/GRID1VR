@@ -20,6 +20,7 @@ internal sealed partial class SessionPanel : UserControl
         Runtime.ItemsSource = Runtimes;
         showing = false;
         Ui.Tip(Runtime, "The software that runs your headset. OpenXR (system default) uses the one Windows is set to; the others are used for GRID only.");
+        Ui.Tip(AllowFolder, "Lets your Windows account change the files in GRID's folder. Windows asks you to confirm it.");
         Ui.Tip(LaunchMonitor, "Starts GRID on the monitor, without VR.");
         Ui.Tip(RestoreFiles, "Puts back what the last session changed. Launching does this first, too.");
         Ui.Tip(Toggle3D, "Shows the race in 3D or on the flat screen, like the key in the game.");
@@ -48,7 +49,8 @@ internal sealed partial class SessionPanel : UserControl
             { Elsewhere: SessionStage.Running } => (LampState.Warn, "GRID is already running", "It runs from another folder. Close it before you launch."),
             { Elsewhere: not null } => (LampState.Warn, "Finishing", "The original files are put back."),
             { Foreign: true } => (LampState.Bad, "Another mod is in the way", "The game folder has a d3d9.dll that is not GRID 1 VR's. Move it out of the folder, then launch."),
-            { State: GameState.UnknownBuild } => (LampState.Warn, "VR needs GRID 1.30", now.Game.Text),
+            _ when now.Locked => (LampState.Warn, "GRID's folder is protected", "GRID 1 VR has to put its renderer there while you play. Click Allow, and Windows asks you to confirm it. Once is enough."),
+            { State: GameState.OtherVersion } => (LampState.Warn, "VR needs GRID 1.30", now.Game.Text),
             { Pending: true } => (LampState.Warn, "The last session did not finish", now.Game.Left),
             _ when now.RuntimeProblem.Length > 0 => (LampState.Warn, "Check your headset", now.Game.Text),
             _ => (LampState.Good, "Ready to race", now.Game.Text),
@@ -78,6 +80,7 @@ internal sealed partial class SessionPanel : UserControl
             Ui.Set(RecentreText, new Shortcut(value.RecenterKey, value.RecenterMods) + (value.Recenter is { } button ? $" or {button}" : ""));
 
             Ui.Show(Notice, shell.Notice);
+            AllowFolder.Visibility = Ui.Shown(now.Locked);
             LaunchPart.Visibility = Ui.Shown(now.Idle);
             LaunchVr.IsEnabled = now.CanLaunchVr;
             LaunchMonitor.IsEnabled = now.CanLaunch;
@@ -127,6 +130,7 @@ internal sealed partial class SessionPanel : UserControl
     internal void ShowActions(bool value) => Actions.Visibility = Ui.Shown(value);
 
     private void RuntimeChanged(object sender, SelectionChangedEventArgs e) { if (!showing && Runtime.SelectedItem is Choice item) shell.ChooseRuntime(item.Id); }
+    private void AllowClick(object sender, RoutedEventArgs e) => shell.AllowFolder();
     private void LaunchClick(object sender, RoutedEventArgs e) => shell.Launch(false);
     private void LaunchVrClick(object sender, RoutedEventArgs e) => shell.Launch(true);
     private void RestoreClick(object sender, RoutedEventArgs e) => shell.Restore();

@@ -5,16 +5,18 @@ using System.Text.RegularExpressions;
 
 namespace GRID1VR;
 
-internal enum GameState { Missing, Unreadable, UnknownBuild, Ready }
+internal enum GameState { Missing, Unreadable, OtherVersion, Ready }
 
 // What the chosen folder holds. Pending: an earlier session was not put back (Left: what of it), or GRID runs in one;
-// Foreign: another mod's d3d9.dll is in the way of the renderer.
+// Foreign: another mod's d3d9.dll is in the way of the renderer; Locked: Windows lets nobody add files to the folder.
 internal sealed record GameCheck(GameState State, string Text, bool Pending = false, bool Running = false, bool Foreign = false)
 {
     public string Left { get; init; } = "";
     // What another GRID 1 VR does with a session just now: Starting, Running (from another folder) or Restoring.
     public SessionStage? Elsewhere { get; init; }
-    public bool CanLaunch => State is GameState.Ready or GameState.UnknownBuild && !Running && !Foreign && Elsewhere is null;
+    public VrSupport Vr { get; init; } // Ready only
+    public bool Locked { get; init; }
+    public bool CanLaunch => State is GameState.Ready or GameState.OtherVersion && !Running && !Foreign && !Locked && Elsewhere is null;
     public bool CanLaunchVr => State == GameState.Ready && CanLaunch;
 }
 
@@ -25,7 +27,7 @@ internal static partial class LauncherState
     public const string ProjectPage = Updates.Repository;
 
     // Hashing grid.exe takes a moment, so it is read again only when the file changed.
-    private static (string Path, long Length, DateTime Written, GameBuild? Build) hashed;
+    private static (string Path, long Length, DateTime Written, GameBuild Build) hashed;
 
     public static GameCheck Check(string? game)
     {
@@ -38,15 +40,16 @@ internal static partial class LauncherState
         SessionStage? elsewhere = running || journal is null || !SessionJournal.Held(journal.Game) ? null
             : GameInstall.IsRunning(journal.Game) ? SessionStage.Running : journal.ProcessId == 0 ? SessionStage.Starting : SessionStage.Restoring;
         GameCheck Found(GameState state, string text, bool foreign = false) =>
-            new(state, text, journal is not null && elsewhere is null, running, foreign) { Left = journal?.Left(game) ?? "", Elsewhere = elsewhere };
+            new(state, text, journal is not null && elsewhere is null, running, foreign) { Left = journal?.Left(game) ?? "", Elsewhere = elsewhere, Locked = !running && !FolderAccess.CanAdd(game) };
         try
         {
             var exe = new FileInfo(GameInstall.ExePath(game));
             if (hashed.Path != exe.FullName || hashed.Length != exe.Length || hashed.Written != exe.LastWriteTimeUtc)
-                hashed = (exe.FullName, exe.Length, exe.LastWriteTimeUtc, GameInstall.KnownBuild(game, out _));
+                hashed = (exe.FullName, exe.Length, exe.LastWriteTimeUtc, GameInstall.Build(game, out _));
             var proxy = Path.Combine(game, GameSession.ProxyName);
             var foreign = !running && File.Exists(proxy) && !GameSession.IsOwn(proxy);
-            return hashed.Build is { } build ? Found(GameState.Ready, $"GRID {build.Name}", foreign) : Found(GameState.UnknownBuild, GameInstall.UnknownBuildText, foreign);
+            var build = hashed.Build;
+            return build.Vr == VrSupport.No ? Found(GameState.OtherVersion, GameInstall.OtherVersionText, foreign) : Found(GameState.Ready, $"GRID {build.Name}", foreign) with { Vr = build.Vr };
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {

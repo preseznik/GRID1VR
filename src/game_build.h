@@ -6,9 +6,9 @@
 // build runs unmodified; on a known build, a feature whose addresses are not known for it (zero) or
 // whose bytes differ stays off.
 //
-// grid.exe is wrapped by SteamStub: its code section is encrypted in the file and readable only once
-// the stub has run, so the file is told by its hash and the bytes are compared at the game's first
-// Direct3DCreate9, never in DllMain.
+// Steam's grid.exe is wrapped by SteamStub: its code section is encrypted in the file and readable only
+// once the stub has run, so the file is told by its hash and the bytes are compared at the game's first
+// Direct3DCreate9, never in DllMain. Another file may hold the same build: game_code.h.
 namespace grid1vr::build {
 
 enum Id : int {

@@ -19,7 +19,7 @@ internal static class HelpTopics
     [
         new("Start", "First drive", s => $"""
             - Start your headset's software on the PC and put the headset where you can reach it.
-            - Click **Launch VR**. Steam starts by itself if it is not running.
+            - Click **Launch VR**. If your GRID is from Steam, Steam starts by itself.
             - GRID's menus are on a large screen ahead of you. Use them as you always do.
             - In the car the race is in 3D around you. As it starts, straight ahead is where you look at that moment. To set it again, sit as you drive, look straight ahead and press {Recentre(s)}.
             - If the seat is not right, open the settings panel with {Panel(s)} and move it.
@@ -27,10 +27,12 @@ internal static class HelpTopics
 
             ## What GRID 1 VR changes
             While GRID runs from here, the game folder has two more files: the renderer, `d3d9.dll`, and its settings for this session. A few of GRID's graphics settings are changed for a VR session too. All of it is undone when GRID closes, also when you close the launcher first.
-            Your saves are left alone, unless you change careers on the Career page yourself. GRID started from Steam is the game as it always was.
+            Your saves are left alone, unless you change careers on the Career page yourself. GRID started without GRID 1 VR is the game as it always was.
             """),
         new("Drive", "Drive", s => $"""
-            **Race Driver: GRID** is where the game is on this PC. The launcher finds it in your Steam libraries. VR needs version 1.30 from Steam.
+            **Race Driver: GRID** is where the game is on this PC. The launcher looks in your Steam libraries and where GRID's own setup puts it. If it is somewhere else, choose the folder.
+
+            VR needs version 1.30. An older one becomes that with the official patch 1.3. VR is tested with GRID from Steam; a copy from a disc or another store should work too.
 
             **Where GRID starts**: at its menus, or straight in a race of its Race Day, in VR and on the monitor. The lists have what your career has opened there, by GRID's own names. **As in GRID** leaves the difficulty as you last set it in the game. When you leave the race, GRID closes.
 
@@ -131,7 +133,7 @@ internal static class HelpTopics
             """),
         new("Trouble", "If something goes wrong", s => $"""
             ## GRID runs on the monitor only
-            The launcher says why. Most often the headset was not connected, or its software was not running. Then try another headset software under System.
+            The launcher says why. Most often the headset was not connected, or its software was not running. Then try another headset software under System. VR also needs GRID 1.30: the Drive page says what yours is.
 
             ## VR ends in the middle of a race
             If the headset's software closes or loses the headset, GRID goes on on the monitor. Quit it and launch again for VR.

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection.PortableExecutable;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
@@ -7,8 +8,12 @@ using Microsoft.Win32.SafeHandles;
 
 namespace GRID1VR;
 
+// Whether VR works with a grid.exe. Tested: the very file the renderer knows. Expected: the same version in another file.
+// Unsure: a file that does not show its version. No: another version.
+internal enum VrSupport { Tested, Expected, Unsure, No }
+
 // Steam: wrapped in SteamStub, which needs Steam running (GameSession.RunAsync).
-internal sealed record GameBuild(string Name, bool Steam);
+internal sealed record GameBuild(string Name, bool Steam, VrSupport Vr = VrSupport.Tested);
 
 // A Race Driver: GRID folder: where grid.exe is, and whether it is a build the renderer knows.
 internal static class GameInstall
@@ -16,7 +21,7 @@ internal static class GameInstall
     public const string ExeName = "grid.exe";
     public const int SteamAppId = 12750;
 
-    // Must match src/game_build.h (kKnownBuilds). Other builds run without VR.
+    // Must match src/game_build.h (kKnownBuilds).
     public static readonly IReadOnlyDictionary<string, GameBuild> KnownBuilds = new Dictionary<string, GameBuild>(StringComparer.OrdinalIgnoreCase)
     {
         ["dd7b0933abf0d421bec3fa6f123319d3d3cc7221e5ef82b7a1201c3d1979e48f"] = new("1.30 (Steam)", true),
@@ -105,14 +110,32 @@ internal static class GameInstall
         return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
     }
 
-    // The build, or null for one the renderer does not know.
-    public static GameBuild? KnownBuild(string folder, out string hash)
+    public static GameBuild Build(string folder, out string hash)
     {
         hash = Sha256(ExePath(folder));
-        return KnownBuilds.GetValueOrDefault(hash);
+        return KnownBuilds.TryGetValue(hash, out var build) ? build : OtherFile(ExePath(folder));
     }
 
-    public const string UnknownBuildText = "This grid.exe is not a build GRID 1 VR knows. It needs version 1.30 from Steam, unmodified. Launch works without VR.";
+    // GRID from a disc or another store is another file around the same program, which names its version. Whether it really
+    // is the same program the renderer sees once GRID runs (src/game_code.h): a protected file does not show it before.
+    internal const string Version130 = "GRID_Patch_1.3.", InEveryVersion = "hardware_settings_config.xml";
+    private static GameBuild OtherFile(string exe)
+    {
+        var file = File.ReadAllBytes(exe);
+        var steam = false; // it starts in SteamStub, which is a part of the file of its own
+        try
+        {
+            var headers = new PEHeaders(new MemoryStream(file));
+            steam = headers.GetContainingSectionIndex(headers.PEHeader?.AddressOfEntryPoint ?? 0) is >= 0 and var part && headers.SectionHeaders[part].Name == ".bind";
+        }
+        catch (BadImageFormatException) { }
+        bool Has(string text) => file.AsSpan().IndexOf(System.Text.Encoding.ASCII.GetBytes(text)) >= 0;
+        return Has(Version130) ? new(steam ? "1.30 (Steam, another file)" : "1.30 (not from Steam)", steam, VrSupport.Expected)
+            : Has(InEveryVersion) ? new("of another version", steam, VrSupport.No)
+            : new("of an unknown version", steam, VrSupport.Unsure);
+    }
+
+    public const string OtherVersionText = "VR needs GRID 1.30, and this is another version. Install the official patch 1.3 for GRID, then VR works. On the monitor it runs as it is.";
 
     public static bool IsRunning(string folder) => RunningProcess(folder) is { } id && id >= 0;
 
@@ -141,7 +164,7 @@ internal static class GameInstall
         }
     }
 
-    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern SafeFileHandle CreateFileW(string name, uint access, FileShare share, nint security, FileMode mode, uint flags, nint template);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] internal static extern SafeFileHandle CreateFileW(string name, uint access, FileShare share, nint security, FileMode mode, uint flags, nint template);
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern int GetFinalPathNameByHandleW(SafeFileHandle file, [Out] char[] path, int length, uint flags);
 
     // Where a file or folder really is, when its path goes through a junction, a link or a drive letter made with subst:

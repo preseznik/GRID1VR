@@ -25,6 +25,7 @@ internal class LauncherWork
     public virtual bool Request(string game, string what) => GameSession.Request(game, what);
     public virtual Task<bool> End(string game) => GameSession.EndAsync(game, TimeSpan.FromSeconds(15));
     public virtual string Restore(string game) => LauncherState.Restore(game);
+    public virtual string? OpenFolder(string game) => FolderAccess.Open(game);
     public virtual Task<AppRelease?> NewRelease(HttpClient http, bool experimental, CancellationToken cancel) => new Updates(http).Check(experimental, cancel);
     public virtual List<(string Name, uint Buttons)> Joysticks() => GRID1VR.Joysticks.Read();
     // window: one of the launcher's own.

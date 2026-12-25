@@ -95,8 +95,18 @@ internal sealed partial class DrivePage : SettingsPage
         Folder.IsEnabled = folders.Count > 0 && now.Idle;
         ChooseFolder.IsEnabled = now.Idle;
         OpenFolder.Visibility = Ui.Shown(now.Game.State != GameState.Missing);
-        GameLamp.State = !now.Looked ? LampState.Off : now.Game.State switch { GameState.Ready => LampState.Good, GameState.UnknownBuild => LampState.Warn, _ => LampState.Bad };
-        Ui.Set(GameText, !now.Looked ? "Looking for GRID…" : now.Game.State == GameState.Ready ? now.Game.Text + ". This version works in VR." : now.Game.Text);
+        GameLamp.State = !now.Looked ? LampState.Off : now.Game switch
+        {
+            { State: GameState.OtherVersion } or { State: GameState.Ready, Vr: VrSupport.Unsure } => LampState.Warn,
+            { State: GameState.Ready } => LampState.Good,
+            _ => LampState.Bad,
+        };
+        Ui.Set(GameText, !now.Looked ? "Looking for GRID…" : now.Game.State != GameState.Ready ? now.Game.Text : now.Game.Text + now.Game.Vr switch
+        {
+            VrSupport.Tested => ". This version works in VR.",
+            VrSupport.Expected => ". VR should work with it, but it is only tested with GRID from Steam.",
+            _ => ". VR needs version 1.30. Launch VR to see whether it is that one.",
+        });
 
         var value = Value;
         if (ratesFor != value.MonitorResolution)

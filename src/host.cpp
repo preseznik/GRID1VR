@@ -1,5 +1,5 @@
 #include "common.h"
-#include "game_build.h"
+#include "game_code.h"
 #include <bcrypt.h>
 #include <shlobj.h>
 #include <algorithm>
@@ -177,16 +177,26 @@ bool Sha256File(const wchar_t* path, char (&hex)[65]) {
     return true;
 }
 
+// Test builds only: a known file passes for an unknown one, its program for another, and VR is tried with any.
+bool Test(const wchar_t* option) {
+#ifdef GRID1VR_TEST_HOOKS
+    return EnvFlag(option);
+#else
+    static_cast<void>(option);
+    return false;
+#endif
+}
+
 Host LoadHost() {
     Host h{};
     GetModuleFileNameW(nullptr, h.path, MAX_PATH);
     const wchar_t* name = wcsrchr(h.path, L'\\');
     name = name ? name + 1 : h.path;
     h.isGame = _wcsicmp(name, L"grid.exe") == 0;
-    if(Sha256File(h.path, h.sha256)) {
+    if(Sha256File(h.path, h.sha256) && h.isGame && !Test(L"GRID1VR_TEST_OTHER_FILE")) {
         for(int i = 0; i < build::Count; ++i)
-            if(strcmp(build::kKnownBuilds[i].sha256, h.sha256) == 0 && h.isGame) {
-                h.supported = true;
+            if(strcmp(build::kKnownBuilds[i].sha256, h.sha256) == 0) {
+                h.knownFile = true;
                 h.build = i;
             }
     }
@@ -195,6 +205,7 @@ Host LoadHost() {
     const auto nt = reinterpret_cast<const IMAGE_NT_HEADERS32*>(base + dos->e_lfanew);
     h.imageBase = reinterpret_cast<uintptr_t>(base);
     h.imageEnd = h.imageBase + nt->OptionalHeader.SizeOfImage;
+    h.supported = h.knownFile && h.imageBase == build::kCode[h.build].image; // Windows can be set to load programs elsewhere
     const IMAGE_SECTION_HEADER* section = IMAGE_FIRST_SECTION(nt);
     for(unsigned i = 0; i < nt->FileHeader.NumberOfSections; ++i, ++section) {
         if(memcmp(section->Name, ".text", 6) == 0) {
@@ -207,22 +218,36 @@ Host LoadHost() {
 
 } // namespace
 
-#ifdef GRID1VR_TEST_HOOKS
-Config& TestConfig() noexcept { // a test changes some of it while GRID runs (test_pad.cpp)
+static Config& TheConfig() noexcept {
     static Config config = LoadConfig();
     return config;
 }
-const Config& GetConfig() noexcept { return TestConfig(); }
-#else
-const Config& GetConfig() noexcept {
-    static const Config config = LoadConfig();
-    return config;
+const Config& GetConfig() noexcept { return TheConfig(); }
+void StayOnMonitor() noexcept {
+    if(!Test(L"GRID1VR_TEST_VR_ANYWAY")) TheConfig().vr = TheConfig().on12 = false;
 }
+#ifdef GRID1VR_TEST_HOOKS
+Config& TestConfig() noexcept { return TheConfig(); } // a test changes some of it while GRID runs (test_pad.cpp)
 #endif
 
-const Host& GetHost() noexcept {
-    static const Host host = LoadHost();
+static Host& TheHost() noexcept {
+    static Host host = LoadHost();
     return host;
+}
+const Host& GetHost() noexcept { return TheHost(); }
+
+void RecogniseGame() noexcept {
+    Host& h = TheHost();
+    if(!h.isGame || h.knownFile || h.supported) return;
+    for(int i = 0; i < build::Count && !h.supported; ++i) {
+        const build::Code& code = build::kCode[i];
+        h.sameSamples = Test(L"GRID1VR_TEST_OTHER_CODE") ? 0 : build::SameSamples(code, h.imageBase, h.imageEnd);
+        if(h.sameSamples < build::kEnoughSamples) continue;
+        h.build = i;
+        h.supported = true;
+        h.textBegin = code.at; // whatever the file calls that part
+        h.textEnd = code.end;
+    }
 }
 
 bool DataFile(const wchar_t* name, wchar_t (&path)[MAX_PATH]) noexcept {

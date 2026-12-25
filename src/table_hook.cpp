@@ -50,8 +50,11 @@ bool SwapImportRaw(uintptr_t entry, const char* function, const char* what, void
     const HMODULE from = GetModuleHandleW(dll);
     const auto usual = reinterpret_cast<uintptr_t>(from ? GetProcAddress(from, function) : nullptr);
     const uintptr_t holds = *reinterpret_cast<const uintptr_t*>(entry);
-    if(!holds) {
-        Log("%s: the import of %s is empty; not attached", what, function);
+    // Or none at all: a copy of the game that keeps its imports elsewhere has only the old list here.
+    constexpr DWORD kRuns = PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+    MEMORY_BASIC_INFORMATION there{};
+    if(!VirtualQuery(reinterpret_cast<const void*>(holds), &there, sizeof there) || there.State != MEM_COMMIT || !(there.Protect & kRuns)) {
+        Log("%s: the import of %s holds no function (%08x); not attached", what, function, unsigned(holds));
         return false;
     }
     HMODULE theirs{}, mine{}; // or another part of the mod has
