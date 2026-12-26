@@ -33,10 +33,37 @@ constexpr uintptr_t kPlacedReturns[build::Count] = {0xA2CBDE}; // where alSource
 constexpr uintptr_t kSource3f[build::Count] = {0xC89344};      // alSource3f among the program's imports
 constexpr uintptr_t kEffectfv[build::Count] = {0xEBEE68};      // in its data: alEffectfv, which it asks OpenAL for as its sound starts
 constexpr int kPosition = 0x1004, kEarlyPan = 0x0B, kLatePan = 0x0E;
+// The task that takes the listener along with the race's camera, thiscall(const double* step), in its table. It has the race's
+// director of cameras at +8, and asks that for the camera's pose with the function here. The director has it at +30 when it
+// says so at +12, with the place at +40 of that, and which camera it is at +24.
+constexpr build::Slot kListens[build::Count] = {{0xCB0CF8, {0x421AA0, "55 8b ec 83 e4 f0 83 ec 4c 56 8b f1 8b 4e 08 e8 1c 5f 40 00 f3 0f 7e 40 40"}}};
+// It hands the pose to all of GRID's sounds, at +4 of it. These have two listeners. In a replay the car that GRID films is heard
+// from a quarter of its distance, in its own direction: louder, as on television. All else, the other cars too, is heard from as
+// much further away as that quarter, behind the camera.
+struct Poses {
+    build::Site all[5];
+};
+constexpr Poses kPoses[build::Count] = {{{
+    {0x8279D0, "55 8b ec 83 e4 f0 83 ec 2c 56 8b f1 80 7e 12 00 74 08 8d 46 30 5e 8b e5 5d c3"},
+    {0x421B28, "8b 4e 08 8b 49 24 85 c9 74 28"},
+    // when it does so, with the car's place at +34C90
+    {0x43F58D, "80 be 5e 4d 03 00 00 8b f8 0f 84 ?? ?? ?? ?? 80 be 60 4d 03 00 00 0f 85 ?? ?? ?? ?? 8b 86 f8 16 00 00 83 f8 05 0f 84 ?? ?? ?? ?? 83 f8 06 "
+               "0f 84 ?? ?? ?? ?? 8b 86 24 17 00 00 83 f8 03 74 09 83 f8 04 0f 85 ?? ?? ?? ?? 8b 86 88 4d 03 00 85 c0 0f 84 ?? ?? ?? ?? 8b 40 24 85 c0"},
+    {0x43F600, "f3 0f 10 05 ac 01 cb 00 0f 28 8e 30 4c 03 00 f3 0f 11 44 24 10 0f 28 86 90 4c 03 00 0f 5c c8 0f 28 44 24 10 0f c6 c0 00 0f 59 c8"},
+    // how far the listener has moved since the last frame, for the pitch: at +34C40, unless it is more than 8 m
+    {0x4123F5, "0f 2f 0c 24 76 07 0f 29 81 40 4c 03 00 0f 28 02 0f 29 81 a0 4b 03 00"},
+}}};
+constexpr unsigned kDirector = 8, kPoseKnown = 0x12, kShownCamera = 0x24, kPose = 0x30, kPoseAt = 0x40, kPoseSize = 0x50;
+constexpr unsigned kSounds = 4, kRuns = 0x34D5E, kStill = 0x34D60, kState = 0x16F8, kView = 0x1724, kFilmed = 0x34D88, kFilmedAt = 0x34C90, kMoved = 0x34C40;
+constexpr float kNearer = 0.25f, kCut = 8;
 constexpr unsigned kVoiceFlags = 0x334; // in the lowest 8 bits, a bit for each echo it goes into
 
 using Source3fFn = void(*)(); // (unsigned source, int what, float x, float y, float z)
 using EffectfvFn = void(__cdecl*)(unsigned effect, int what, const float* values);
+using ListensFn = void(__fastcall*)(BYTE* task, void* edx, const double* step);
+using PoseFn = const BYTE*(__fastcall*)(BYTE* director, void* edx);
+ListensFn realListens{};
+PoseFn cameraPose{};
 Source3fFn realSource3f{};
 EffectfvFn realEffectfv{};
 
@@ -44,6 +71,11 @@ EffectfvFn realEffectfv{};
 SRWLOCK lock = SRWLOCK_INIT;
 Turn turn;
 ULONGLONG turnedAt = 0;
+struct Yours { // where you are, while GRID's camera is somewhere else
+    float at[3];
+    bool stays; // you stand there, or go along as GRID's camera does
+} yours{};
+ULONGLONG yoursAt = 0;
 std::atomic<unsigned> places{0}, echoes{0};
 
 // Without a picture in the headset for a second it is GRID's own direction again.
@@ -78,6 +110,76 @@ void Tell(const BYTE* voice, const float (&from)[3], const float (&to)[3]) {
         *reinterpret_cast<const unsigned*>(voice + kVoiceFlags) & 0xFF, volume, from[0], from[1], from[2], to[0], to[1], to[2]);
 }
 #endif
+
+// You stand somewhere else than GRID's camera: for a moment, or its frames would have gone on.
+bool Elsewhere(Yours& now) {
+    AcquireSRWLockShared(&lock);
+    now = yours;
+    const bool recent = yoursAt && GetTickCount64() - yoursAt < 250;
+    ReleaseSRWLockShared(&lock);
+    return recent;
+}
+
+int NumberAt(const BYTE* sounds, unsigned offset) { return *reinterpret_cast<const int*>(sounds + offset); }
+
+// GRID hears a replay with its two listeners.
+bool WithTwo(const BYTE* sounds) {
+    const int state = NumberAt(sounds, kState), view = NumberAt(sounds, kView);
+    const BYTE* filmed = *reinterpret_cast<BYTE* const*>(sounds + kFilmed);
+    return sounds[kRuns] && !sounds[kStill] && state != 5 && state != 6 && (view == 3 || view == 4) && filmed && NumberAt(filmed, 0x24);
+}
+
+#ifdef GRID1VR_TEST_HOOKS
+std::atomic<bool> tellWhere{false};
+
+// Where both listeners were in the last frame, into the log. Test builds only.
+void TellWhere(const BYTE* sounds, const float (&at)[3], bool two) {
+    using ListenerFn = const float*(__thiscall*)(void*, int);
+    void* engine = *reinterpret_cast<void**>(0xE50260);
+    const auto listener = reinterpret_cast<ListenerFn>((*reinterpret_cast<void***>(engine))[1]);
+    const float *car = reinterpret_cast<const float*>(sounds + kFilmedAt), *own = listener(engine, 1) + 21, *all = listener(engine, 2) + 21; // the last row of the matrix at +24
+    const float* moved = reinterpret_cast<const float*>(sounds + kMoved);
+    Log("sound %d: state %d view %d%s: you are %.1f m from the car (%.1f %.1f %.1f), which is heard from %.1f m (%.1f %.1f %.1f); all else from %.2f m off your place; "
+        "you moved %.2f m since the frame before",
+        tellList.load(), NumberAt(sounds, kState), NumberAt(sounds, kView), two ? ", two listeners" : "", std::hypot(at[0] - car[0], at[1] - car[1], at[2] - car[2]),
+        at[0] - car[0], at[1] - car[1], at[2] - car[2], std::hypot(own[0], own[1], own[2]), own[0], own[1], own[2],
+        std::hypot(all[0] - at[0], all[1] - at[1], all[2] - at[2]), std::hypot(moved[0], moved[1], moved[2]));
+}
+#endif
+
+// The task gets a director of its own then, which has the same camera at your place. With two listeners it is a little nearer to the car,
+// where all else is heard from your place. The car is at a fifth of its distance then.
+void __fastcall HookListens(BYTE* task, void*, const double* step) {
+    Yours you;
+    BYTE *director = *reinterpret_cast<BYTE**>(task + kDirector), *sounds = *reinterpret_cast<BYTE**>(task + kSounds);
+    const BYTE* pose = director && Elsewhere(you) ? cameraPose(director, nullptr) : nullptr;
+    if(!pose) return realListens(task, nullptr, step);
+    const bool two = WithTwo(sounds);
+#ifdef GRID1VR_TEST_HOOKS
+    if(tellWhere.exchange(false)) TellWhere(sounds, you.at, two);
+#endif
+    alignas(16) BYTE other[kPose + kPoseSize]{};
+    BYTE own[kDirector + sizeof(void*)];
+    memcpy(own, task, sizeof own);
+    *reinterpret_cast<BYTE**>(own + kDirector) = other;
+    other[kPoseKnown] = 1;
+    memcpy(other + kShownCamera, director + kShownCamera, sizeof(void*));
+    memcpy(other + kPose, pose, kPoseSize);
+    const float *films = reinterpret_cast<const float*>(pose + kPoseAt), *car = reinterpret_cast<const float*>(sounds + kFilmedAt);
+    float* listens = reinterpret_cast<float*>(other + kPose + kPoseAt);
+    for(int i = 0; i < 3; ++i) listens[i] = two ? (you.at[i] + kNearer * car[i]) / (1 + kNearer) : you.at[i];
+    realListens(own, nullptr, step);
+    // The pitch is that of somebody who stands there, or goes along at the pace of GRID's camera: that has a new place in every frame here, yours
+    // may come a little sooner or later.
+    static float was[3], moved[3];
+    const bool cut = std::hypot(films[0] - was[0], films[1] - was[1], films[2] - was[2]) >= kCut;
+    for(int i = 0; i < 3; ++i) {
+        if(you.stays) moved[i] = 0;
+        else if(!cut) moved[i] = films[i] - was[i];
+        was[i] = films[i];
+        reinterpret_cast<float*>(sounds + kMoved)[i] = moved[i];
+    }
+}
 
 void __cdecl HookEffectfv(unsigned effect, int what, const float* values) {
     Turn now;
@@ -146,19 +248,32 @@ __declspec(naked) void HookSource3f() {
 void TellVoices(int list) noexcept {
     tellList = list;
     tell = 64;
+    tellWhere = true;
 }
 void AllRight(bool on) noexcept { allRight = on; }
 #endif
 
 void Install() noexcept {
     const Config& config = GetConfig();
-#ifdef GRID1VR_TEST_HOOKS
-    if(!GetHost().supported || !config.vr) return; // the test option turns it on and off
-#else
-    if(!GetHost().supported || !config.vr || !config.headSound) return;
+    if(!GetHost().supported || !config.vr) return;
+    if(build::MatchesAll("sounds in place: the listener", ForBuild(kPoses)->all)) { // loudspeakers in the room need that too
+        cameraPose = reinterpret_cast<PoseFn>(ForBuild(kPoses)->all[0].at);
+        SwapSlot(ForBuild(kListens), "sounds in place: the listener goes along with the camera", &HookListens, &realListens);
+    }
+#ifndef GRID1VR_TEST_HOOKS
+    if(!config.headSound) return; // in a test the option turns it on and off
 #endif
     if(!build::MatchesAll("sounds in place", ForBuild(kCalls)->all)) return;
     SwapImport(ForBuild(kSource3f), "alSource3f", "sounds in place: where GRID's sounds come from", &HookSource3f, &realSource3f, L"OpenAL32.dll");
+}
+
+void Stand(const float* at, bool stays) noexcept {
+    if(!realListens) return;
+    AcquireSRWLockExclusive(&lock);
+    if(at) memcpy(yours.at, at, sizeof yours.at);
+    yours.stays = stays;
+    yoursAt = at ? GetTickCount64() : 0;
+    ReleaseSRWLockExclusive(&lock);
 }
 
 void Head(const float (&camera)[16], const float (&left)[16], const float (&right)[16]) noexcept {

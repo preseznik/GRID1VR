@@ -1,6 +1,6 @@
 # GRID 1 VR
 
-Play Race Driver: GRID (2008) in your VR headset. You sit in the car with the race around you in 3D. Menus, replays and chase cameras are on a big screen in front of you.
+Play Race Driver: GRID (2008) in your VR headset. You sit in the car with the race around you in 3D, and in replays you stand beside the track. Menus and chase cameras are on a big screen in front of you.
 
 **[Download the newest version](https://github.com/preseznik/GRID1VR/releases)**
 
@@ -13,7 +13,7 @@ It is Experimental: so far it has only been tested with a simulated headset.
 - A graphics card with Direct3D 12
 - A headset connected through Virtual Desktop, SteamVR or Meta Quest Link
 
-GRID from Steam is tested. A copy from a disc or another store should work too: please [tell me](https://github.com/preseznik/GRID1VR/issues) how it goes.
+GRID from Steam is tested, and a player races in VR with a copy that is not from Steam. If yours does not work, please [tell me](https://github.com/preseznik/GRID1VR/issues).
 
 ## Get started
 

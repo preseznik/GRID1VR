@@ -227,7 +227,7 @@ bool BlocksDik(unsigned dik) noexcept {
     return dik < std::size(uses) && uses[dik] && (open || still[dik]);
 }
 
-Event Poll(Values& values, bool race) noexcept {
+Event Poll(Values& values, bool race, bool seated) noexcept {
     static bool ready = false;
     if(!ready) {
         ready = true;
@@ -250,8 +250,9 @@ Event Poll(Values& values, bool race) noexcept {
         if(!(pressed & kOpen)) return Event::None;
         Clamp(values);
         saved = shown.values = values;
-        // What is in front of you now: the seat and the HUD in a race, else the menu screen.
+        // What is in front of you now: the seat and the HUD in a race, the HUD beside the track, else the menu screen.
         if(!race) shown.page = Page::Screen;
+        else if(!seated) shown.page = Page::Hud;
         else if(shown.page == Page::Screen) shown.page = Page::Seat;
         shown.controller = byPad;
         shown.sideways = false;

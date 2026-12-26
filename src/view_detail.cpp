@@ -44,11 +44,13 @@ int gameCounts[kSets]{};
 std::mutex headLock;
 struct Head {
     float pose[16]{};           // between the eyes, in the game camera's frame
+    float upright[16]{};        // the same in an upright one's
     float fov = 0, aspect = 0;  // degrees high, width / height
     float reachX = 0, reachY = 0;
     bool valid = false;
     ULONGLONG tick = 0;
 } head;
+struct { bool taken = false; float world[16]{}; } stand; // of the update thread
 
 #ifdef GRID1VR_TEST_HOOKS
 // Test runs: every two seconds how far each car is and at which level it is shown (0 and 1: the player's,
@@ -106,14 +108,19 @@ void OnPrepared() noexcept {
     }
 }
 
+void Stand(const float (*place)[16]) noexcept {
+    stand.taken = place != nullptr;
+    if(place) memcpy(stand.world, *place, sizeof stand.world);
+}
+
 bool HeadView(const float (&gameWorld)[16], WideView& view) noexcept {
 #ifdef GRID1VR_TEST_HOOKS
     memcpy(gameEye, gameWorld + 12, sizeof gameEye);
 #endif
-    if(!GetConfig().cullHead) return false;
+    if(!GetConfig().cullHead && !stand.taken) return false;
     std::lock_guard guard(headLock);
     if(!head.valid) return false;
-    matrix::Multiply(head.pose, gameWorld, view.world);
+    matrix::Multiply(stand.taken ? head.upright : head.pose, stand.taken ? stand.world : gameWorld, view.world);
     view.fov = head.fov;
     view.aspect = head.aspect;
     view.reachX = head.reachX;
@@ -132,6 +139,7 @@ void OnStereoFrame(const vr::Eye (&eyes)[2], const float (&level)[16]) noexcept 
     const float halfX = (std::min)(std::atan(tanX) + kMargin, 1.45f), halfY = (std::min)(std::atan(tanY) + kMargin, 1.45f);
     std::lock_guard guard(headLock);
     matrix::Multiply(middle, level, head.pose);
+    memcpy(head.upright, middle, sizeof head.upright);
     head.fov = 2 * halfY * 180 / kPi;
     head.aspect = std::tan(halfX) / std::tan(halfY);
     head.reachX = tanX;

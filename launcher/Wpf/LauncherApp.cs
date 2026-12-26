@@ -8,6 +8,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Microsoft.Win32;
 
 namespace GRID1VR.Wpf;
@@ -23,54 +24,68 @@ internal static class LauncherApp
         var place = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(AppData.Root.ToUpperInvariant())))[..8];
         using var front = new EventWaitHandle(false, EventResetMode.AutoReset, "GRID1VR.Launcher.Front." + place, out var first);
         if (!first) { AllowSetForegroundWindow(-1); front.Set(); return 0; }
+        // An error on another thread ends the launcher whatever is done about it. At least it says why.
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => { if (e.ExceptionObject is Exception error) Tell("The launcher has to close", error); };
         try
         {
             var settings = LauncherSettings.Load();
             Theme.Chosen = settings.Theme;
-            var plain = Opening();
+            var (plain, ended) = Opening();
             if (plain) RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+            if (ended) settings.LauncherPage = "";
             var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
+            // The page it opens on reads things in the background, and goes on here with what it found. WPF sees to that
+            // only once the window runs: until then it would go on on another thread, and end the launcher.
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(app.Dispatcher));
             Theme.Apply(app.Resources);
             var window = new ShellWindow(new Shell(settings));
             app.SessionEnding += (_, _) => window.Leave();
             app.DispatcherUnhandledException += (_, e) => { e.Handled = true; Keep(e.Exception); window.Shell.Failed(e.Exception); };
             window.ContentRendered += Start;
             var waiting = ThreadPool.RegisterWaitForSingleObject(front, (_, _) => app.Dispatcher.BeginInvoke(window.Front), null, Timeout.Infinite, false);
-            try { return app.Run(window); }
+            try
+            {
+                var code = app.Run(window);
+                Closed(plain);
+                return code;
+            }
             finally { waiting.Unregister(null); }
 
             async void Start(object? sender, EventArgs e) { window.ContentRendered -= Start; Opened(plain); await window.Shell.Start(); }
         }
-        catch (Exception error) when (!Debugger.IsAttached)
-        {
-            Keep(error);
-            MessageBox.Show($"The launcher could not open: {error.Message}\n\nThe details are in {ErrorFile}.", LauncherState.Title, MessageBoxButton.OK, MessageBoxImage.Error);
-            return 1;
-        }
+        catch (Exception error) when (!Debugger.IsAttached) { Tell("The launcher could not open", error); return 1; }
     }
 
-    // A graphics driver can end the launcher before its window is on the screen, with no error to catch. Only this
-    // file tells: it is there while the window opens. After such an end the window is drawn without the graphics
-    // card, until the next version.
+    // A driver, the graphics card's or a wheel's, can end the launcher with no error to catch. Only this file tells: it
+    // says how far the launcher got, and goes when it is closed. After such an end it opens on its first page, so that
+    // the page it ended on cannot keep the player out. If its window had not come up yet, that is drawn without the
+    // graphics card, until the next version.
     internal static string OpeningFile => Path.Combine(AppData.Root, "launcher-opening.txt");
-    private const string Plain = "Drawn without the graphics card: ";
-    // Before the window is made: whether to draw it without the graphics card.
-    private static bool Opening()
+    private static string Opens => "The window opens: " + Updates.CurrentVersion; // 0.1.0 and 0.1.1 wrote no number
+    private static string Plain => "Drawn without the graphics card: " + Updates.CurrentVersion;
+    // Before the window is made. Ended: the last one was not closed.
+    private static (bool Plain, bool Ended) Opening()
     {
         var text = "";
         try { if (File.Exists(OpeningFile)) text = File.ReadAllText(OpeningFile); }
         catch (Exception problem) when (problem is IOException or UnauthorizedAccessException) { }
-        Write(OpeningFile, "The window opens.");
-        return text.Length > 0 && (text == Plain + Updates.CurrentVersion || !text.StartsWith(Plain, StringComparison.Ordinal));
+        Write(OpeningFile, Opens);
+        return (text == Opens || text.EndsWith(Plain, StringComparison.Ordinal), text.StartsWith("The ", StringComparison.Ordinal));
     }
     // It is on the screen.
-    private static void Opened(bool plain)
+    private static void Opened(bool plain) => Write(OpeningFile, "The launcher is open. " + (plain ? Plain : ""));
+    private static void Closed(bool plain)
     {
-        if (plain) { Write(OpeningFile, Plain + Updates.CurrentVersion); return; }
+        if (plain) { Write(OpeningFile, Plain); return; }
         try { File.Delete(OpeningFile); }
         catch (Exception problem) when (problem is IOException or UnauthorizedAccessException) { }
     }
 
+    private static void Tell(string what, Exception error)
+    {
+        Keep(error);
+        MessageBox.Show($"{what}: {error.Message}\n\nThe details are in {ErrorFile}.", LauncherState.Title, MessageBoxButton.OK, MessageBoxImage.Error);
+    }
     private static void Keep(Exception error) =>
         Write(ErrorFile, $"GRID 1 VR {Updates.CurrentVersion} {Updates.Commit}, {DateTime.Now:yyyy-MM-dd HH:mm:ss}, {Environment.OSVersion}\r\n\r\n{error}\r\n");
     private static void Write(string file, string text)

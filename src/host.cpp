@@ -63,6 +63,7 @@ Config LoadConfig() {
     wchar_t stereo[4]{};
     c.stereo = !(GetEnvironmentVariableW(L"GRID1VR_STEREO", stereo, 4) == 1 && stereo[0] == L'0');
     c.stereoOutside = EnvNumber(L"GRID1VR_STEREO_OUTSIDE", 0) != 0;
+    c.stereoReplays = EnvNumber(L"GRID1VR_STEREO_REPLAYS", 1) != 0;
     c.steadyCockpit = EnvNumber(L"GRID1VR_STEADY_COCKPIT", 1) != 0;
     c.cockpitStart = EnvNumber(L"GRID1VR_COCKPIT_START", 1) != 0;
     c.carLod = (std::min)(EnvNumber(L"GRID1VR_CAR_LOD", 1), 1u);
@@ -77,7 +78,7 @@ Config LoadConfig() {
     c.exposure = EnvNumber(L"GRID1VR_EXPOSURE", 1) != 0;
     c.cockpitPanels = (std::min)(EnvNumber(L"GRID1VR_COCKPIT_PANELS", c.cockpitPanels), 100u);
     c.nearCm = (std::min)(EnvNumber(L"GRID1VR_NEAR_CM", 0), 9u);
-    c.shadows = (std::min)(EnvNumber(L"GRID1VR_SHADOWS", 1), 1u);
+    c.shadows = (std::min)(EnvNumber(L"GRID1VR_SHADOWS", 1), 2u);
     c.fpsDisplay = EnvNumber(L"GRID1VR_FPS", 0) != 0;
     c.eyePercent = std::clamp(EnvNumber(L"GRID1VR_EYE_PERCENT", 100), 50u, 150u);
     c.fovPercent = std::clamp(EnvNumber(L"GRID1VR_FOV_PERCENT", 100), 70u, 100u);

@@ -1,5 +1,6 @@
 #include "scene.h"
 #include "matrix.h"
+#include <algorithm>
 
 namespace grid1vr::scene {
 namespace {
@@ -12,6 +13,10 @@ constexpr Plugin kCarPlugin[build::Count] = {{0xE3B058, 0xCF29F8, 0x7C}};
 // A car: its pose this frame and its body's box; the car manager: whether the player's body is drawn.
 constexpr unsigned kCarWorld = 0x90, kCarBoxMin = 0xD0, kCarBoxMax = 0xE0;
 constexpr unsigned kPlayerBodyShown = 0x1CD4;
+// Which of its cars the camera shown is on or looks at, -1 none: where GRID puts it in every frame, before it
+// prepares the main view.
+constexpr build::Site kPutShownCar[build::Count] = {{0x6082F3, "89 b1 a8 1e 00 00"}};
+constexpr unsigned kShownCar = 0x1EA8;
 
 const BYTE* FirstPlayerCar(const BYTE* cars) {
     const int count = Read<int>(cars, kCarCount);
@@ -19,6 +24,27 @@ const BYTE* FirstPlayerCar(const BYTE* cars) {
     for(int i = 0; i < count; ++i)
         if(cars[kPlayerFlags + i]) return Read<const BYTE*>(cars, kCars + i * 4);
     return nullptr;
+}
+
+const BYTE* CarShown(const BYTE* cars) {
+    static const bool known = GetHost().supported && build::MatchesAll("scene: the car a camera is on", ForBuild(kPutShownCar), 1);
+    const int count = Read<int>(cars, kCarCount), which = known ? Read<int>(cars, kShownCar) : -1;
+    return which >= 0 && which < count && count <= kMostCars ? Read<const BYTE*>(cars, kCars + which * 4) : nullptr;
+}
+
+bool Get(Car& car, const BYTE* (*which)(const BYTE* cars)) {
+    __try {
+        const BYTE* cars = CarManager();
+        const BYTE* from = cars ? which(cars) : nullptr;
+        if(!from) return false;
+        memcpy(car.world, from + kCarWorld, sizeof car.world);
+        memcpy(car.boxMin, from + kCarBoxMin, sizeof car.boxMin);
+        memcpy(car.boxMax, from + kCarBoxMax, sizeof car.boxMax);
+        car.bodyShown = cars[kPlayerBodyShown] != 0;
+    } __except(EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+    return matrix::Finite(car.world);
 }
 
 } // namespace
@@ -74,19 +100,22 @@ BYTE* Held(const Plugin* plugin) noexcept {
 
 BYTE* CarManager() noexcept { return Held(ForBuild(kCarPlugin)); }
 
-bool PlayerCar(Car& car) noexcept {
+bool PlayerCar(Car& car) noexcept { return Get(car, &FirstPlayerCar); }
+bool ShownCar(Car& car) noexcept { return Get(car, &CarShown); }
+
+#ifdef GRID1VR_TEST_HOOKS
+float NearestCar(const float* to) noexcept {
+    float nearest = 1e9f;
     __try {
         const BYTE* cars = CarManager();
-        const BYTE* player = cars ? FirstPlayerCar(cars) : nullptr;
-        if(!player) return false;
-        memcpy(car.world, player + kCarWorld, sizeof car.world);
-        memcpy(car.boxMin, player + kCarBoxMin, sizeof car.boxMin);
-        memcpy(car.boxMax, player + kCarBoxMax, sizeof car.boxMax);
-        car.bodyShown = cars[kPlayerBodyShown] != 0;
-    } __except(EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-    return matrix::Finite(car.world);
+        const int count = cars ? Read<int>(cars, kCarCount) : 0;
+        for(int i = 0; i < count && i < kMostCars; ++i) {
+            const float* at = reinterpret_cast<const float*>(Read<const BYTE*>(cars, kCars + i * 4) + kCarWorld) + 12;
+            nearest = (std::min)(nearest, std::hypot(at[0] - to[0], at[1] - to[1], at[2] - to[2]));
+        }
+    } __except(EXCEPTION_EXECUTE_HANDLER) {}
+    return nearest;
 }
+#endif
 
 } // namespace grid1vr::scene

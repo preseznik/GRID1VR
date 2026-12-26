@@ -46,7 +46,7 @@ add_library(d3d9 SHARED
   src/proxy.cpp src/host.cpp src/game_code.cpp src/log.cpp src/session_file.cpp src/table_hook.cpp src/device_hooks.cpp src/display_modes.cpp src/crash_watch.cpp src/code_check.cpp src/quit_watch.cpp src/diagnostics.cpp src/memory_watch.cpp src/game_memory.cpp src/graphics_memory.cpp src/desktop_change.cpp src/driver_cache.cpp
   src/vr_screen.cpp src/game_window.cpp src/window_present.cpp src/settings_panel.cpp src/player_files.cpp src/panel_picture.cpp src/letters.cpp
   src/stereo.cpp src/scene.cpp src/steady_cockpit.cpp src/view_detail.cpp src/eye_resolution.cpp
-  src/wheel_rotation.cpp src/race_task.cpp src/race_camera.cpp src/race_pause.cpp src/cockpit_start.cpp
+  src/wheel_rotation.cpp src/race_task.cpp src/race_camera.cpp src/track_ground.cpp src/track_road.cpp src/race_pause.cpp src/cockpit_start.cpp
   src/eye_shaders.cpp src/shader_rewrite.cpp src/eye_motion.cpp src/game_files.cpp src/picture_effects.cpp src/hud_parts.cpp src/hud_blend.cpp src/cockpit_panels.cpp src/mirror_picture.cpp src/particles.cpp src/exposure.cpp
   src/perf_display.cpp src/perf_summary.cpp src/screenshot.cpp
   src/input_filter.cpp src/device_buttons.cpp src/ffb_scale.cpp src/pad_rumble.cpp

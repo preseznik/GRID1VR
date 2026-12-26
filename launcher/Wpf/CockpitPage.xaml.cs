@@ -20,6 +20,7 @@ internal sealed partial class CockpitPage : SettingsPage
         Bind(SteadyCockpit, s => s.SteadyCockpit, (s, v) => s.SteadyCockpit = v);
         Bind(LevelHorizon, s => s.LevelHorizon, (s, v) => s.LevelHorizon = v);
         Bind(HideDriver, s => s.HideDriver, (s, v) => s.HideDriver = v);
+        Bind(StereoReplays, s => s.StereoReplays, (s, v) => s.StereoReplays = v);
         Bind(StereoOutside, s => s.StereoOutside, (s, v) => s.StereoOutside = v);
         Bind(WheelFollows, s => s.WheelFollows, (s, v) => s.WheelFollows = v);
         Bind(WheelRotation, rotations, s => s.WheelRotation.ToString(CultureInfo.InvariantCulture), (s, v) => s.WheelRotation = int.Parse(v, CultureInfo.InvariantCulture));

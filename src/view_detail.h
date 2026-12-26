@@ -18,6 +18,9 @@ struct WideView {
 };
 // It, from the game's camera and the head's last pose. False: prepare the frame for the game's own view.
 bool HeadView(const float (&gameWorld)[16], WideView& view) noexcept;
+// From now on you are at this place, an upright one, instead of the game's camera (null: where that is). The
+// frames are prepared for it whatever GRID1VR_CULL_HEAD says: the game's camera looks elsewhere.
+void Stand(const float (*place)[16]) noexcept;
 
 // ---- on the render thread, from the main view's draw, once a frame ----
 void OnStereoFrame(const vr::Eye (&eyes)[2], const float (&level)[16]) noexcept; // drawn per eye: the next frame is prepared for this head

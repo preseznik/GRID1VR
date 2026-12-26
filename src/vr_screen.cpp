@@ -143,6 +143,7 @@ struct State {
     bool perfShown{}, perfKeyHeld{};
     bool shotKeyHeld{}, shotRequested{};
     bool flatOnly{}, vrKeyHeld{}; // the VR key switched the race to the flat screen
+    bool seated{true};            // the last picture in 3D was from your seat, with where you have moved it
     LARGE_INTEGER lastWait{};   // when the last xrWaitFrame returned
     double frameMsSum{}, frameMsMax{}, workMsSum{};
     unsigned frameCount{};
@@ -871,7 +872,7 @@ void PlacePanel() {
 
 void PollPanel() {
     if(!s.seatLoaded) LoadSeat();
-    switch(panel::Poll(s.live, s.lastStereo && s.lastStereo + 2 >= s.frames)) {
+    switch(panel::Poll(s.live, s.lastStereo && s.lastStereo + 2 >= s.frames, s.seated)) {
     case panel::Event::Opened:
         PlacePanel();
         race_pause::Panel(true);
@@ -1328,7 +1329,7 @@ void MarkHudFrame() noexcept { s.hudFrame = true; }
 
 HudPlace HudNow() noexcept {
     HudPlace place{{s.live.hudSide, s.live.hudHeight, -s.live.hudDistance}, s.live.hudWidth / Shape(s.hud) / 2, s.live.hudFollow > 0.5f};
-    if(!place.follows) { // it stands before the recentred eyes, and those are in the seat
+    if(!place.follows && s.seated) { // it stands before the recentred eyes, and those are in the seat
         place.centre[0] += s.live.seatX;
         place.centre[1] += s.live.seatY;
         place.centre[2] += s.live.seatZ;
@@ -1427,9 +1428,10 @@ void OnPresent(IDirect3DDevice9* device) noexcept {
         Log("VR: %u XR frames, %u submitted (%u stereo)", s.frames, s.copied, s.stereoFrames);
 }
 
-bool GetStereoEyes(IDirect3DDevice9* device, Eye (&eyes)[2]) noexcept {
+bool GetStereoEyes(IDirect3DDevice9* device, Eye (&eyes)[2], bool seated) noexcept {
     if(!s.prepared || s.failed || s.exiting || !s.running || !s.frameBegun || !s.shouldRender || !s.viewsValid || s.flatOnly) return false;
     if(!EnsureEyes(device)) return false;
+    s.seated = seated;
     if(s.recenterRequested && s.headValid) {
         Recenter();
         s.recenterRequested = false;
@@ -1441,7 +1443,7 @@ bool GetStereoEyes(IDirect3DDevice9* device, Eye (&eyes)[2]) noexcept {
         const XrVector3f offset{view.pose.position.x - s.reference.position.x, view.pose.position.y - s.reference.position.y,
                                 view.pose.position.z - s.reference.position.z};
         XrPosef relative{Multiply(inverse, view.pose.orientation), Rotate(inverse, offset)};
-        relative.position = {relative.position.x + s.live.seatX, relative.position.y + s.live.seatY, relative.position.z + s.live.seatZ};
+        if(seated) relative.position = {relative.position.x + s.live.seatX, relative.position.y + s.live.seatY, relative.position.z + s.live.seatZ};
         Eye& eye = eyes[i];
         eye.target = s.eyes[i].surface.Get();
         eye.depth = s.eyes[i].depth.Get();

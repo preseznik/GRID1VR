@@ -10,12 +10,15 @@
 #include "perf_display.h"
 #include "race_camera.h"
 #include "race_pause.h"
+#include "replay_place.h"
 #include "scene.h"
 #include "steady_cockpit.h"
 #include "table_hook.h"
+#include "track_road.h"
 #include "view_detail.h"
 #include "wheel_rotation.h"
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <intrin.h>
 #include <iterator>
@@ -30,7 +33,8 @@
 // the world, the shadow maps, the world, the car's interior, and runs the effects chain, which leaves
 // the finished picture in the back buffer with the race HUD and the menus over it.
 //
-// Per eye, View::Draw runs in full with a pose moved to the eye. View::SetCamera, which it calls for
+// Per eye, View::Draw runs in full with a pose moved to the eye. In the car that is GRID's camera, with your head
+// where the driver's is; in a replay you are where its cameras are (Place). View::SetCamera, which it calls for
 // each part of the picture, turns the pose into the camera's matrices; the eye's own field of view,
 // which is not centred, is put among them before they reach the camera node. The picture is copied into
 // the eye's image. The simulation, the sounds and the choice of what to draw run once, so both eyes show
@@ -133,19 +137,40 @@ double Milliseconds(const LARGE_INTEGER& from) {
     return double(now.QuadPart - from.QuadPart) * 1000.0 / double(frequency.QuadPart);
 }
 
+// ---- which camera the race shows ----
+// InCar: in the car or on it (cockpit, dashboard, bonnet, bumper): GRID says that it shows such a view of the
+// player's car, and its camera is there, not still on its way: inside the car's box, grown by kCarMargin.
+// The menus' garage has the same car and view with a camera of its own, and is not a race.
+// Outside: any other camera of a race, chase cameras and flybys: on the flat screen, unless GRID1VR_STEREO_OUTSIDE=1.
+// The others are a replay's, unless GRID1VR_STEREO_REPLAYS=0: beside the track, on a car, and flying after one.
+enum class View { None, InCar, Outside, Beside, Riding, Following };
+View shownView = View::None; // as the last picture was
+bool seated = false;         // in it you sat in your own car: while you drive, and in a replay with such a view of that car
+bool PerEye(View view) {
+    const Config& config = GetConfig();
+    return view == View::InCar || (view == View::Outside && config.stereoOutside) || (view >= View::Beside && config.stereoReplays);
+}
+
 // ---- the camera ----
 // What the update thread leaves with the frame it has prepared; the render thread draws it afterwards.
 struct Prepared {
     race_camera::Shown shown; // the camera GRID shows
     bool haveCar = false;
-    scene::Car car{};
-    float aspect = 0;        // the game's own picture
-    bool forHead = false;    // prepared for the head's view
-    detail::WideView wide{}; // that view
-    bool fit = false;        // the shadow maps are still to be fitted
+    scene::Car car{};         // yours; in a replay the one it follows
+    bool yours = false;       // which is yours too
+    View sees = View::None;
+    float at[3]{}, box[6]{};  // where the camera is in the car's axes, and its box (for the log)
+    float aspect = 0;         // the game's own picture
+    bool forHead = false;     // prepared for the head's view
+    detail::WideView wide{};  // that view
+    bool fit = false;         // the shadow maps are still to be fitted
     BYTE *view{}, *node{};
-    scene::Pose* pose{};     // GRID's camera in this frame, kept in the view
-    float gameFov = 0;       // its own field of view where that was changed for the shadows, else 0
+    float game[16]{}, gameFov = 0; // GRID's camera in this frame, and its field of view
+    scene::Pose* poses{};     // that, kept in the view, twice the same
+    bool changed = false;     // they are not as it had them
+    bool placed = false;      // you are not where that is, but at
+    float place[16]{};        // this place,
+    bool cut = false;         // which is another than in the frame before
     BYTE* shadows{};
     float casterDetail = 0, casterDetailPut = 0; // GRID's, and the one in its place
     bool newRace = false;    // a race has begun that has not been shown in 3D yet
@@ -159,14 +184,15 @@ void PutRows(BYTE* locals, const unsigned (&at)[4], const float (&matrix)[16]) {
     for(int row = 0; row < 4; ++row) memcpy(locals + at[row], matrix + row * 4, 4 * sizeof(float));
 }
 
-// A race is a new one after the garage or a loading screen. After a replay, a Flashback or a restart the one
-// of before goes on.
+// A race is a new one after the garage or a loading screen, and so is a replay that is watched from the menus.
+// After a replay, a Flashback or a restart the one of before goes on.
 void NoteRace() {
     static bool known = false;
     prepared.shown = race_camera::Now();
     if(prepared.shown.between) known = false;
-    if(!prepared.shown.race || known) return;
-    known = prepared.newRace = prepared.starting = true;
+    if(known || !(prepared.shown.race || prepared.shown.replay)) return;
+    known = prepared.newRace = true;
+    prepared.starting = prepared.shown.race;
 }
 
 // Restarted from the pause menu, a race goes on with the cars back on the grid, and begins as a new one does:
@@ -192,8 +218,260 @@ void NoteRestart() {
     }
 }
 
+constexpr float kCarMargin = 0.75f, kCarMarginToLeave = 1.5f;
+
+#ifdef GRID1VR_TEST_HOOKS
+std::atomic<int> testPlace{0};
+
+// The place of that number in the track's list: "x y z heading name" in each line. True as you come there.
+bool ToTestPlace(float (&at)[3], float& heading) {
+    static int there = 0;
+    static float place[4];
+    const int wanted = testPlace;
+    const bool cut = wanted != there;
+    if(cut) {
+        there = wanted;
+        wchar_t folder[MAX_PATH]{};
+        GetEnvironmentVariableW(L"GRID1VR_TEST_PLACES", folder, MAX_PATH);
+        const std::wstring name = std::wstring(folder) + L"\\" + track_road::Name() + L".txt";
+        char line[256] = "";
+        if(FILE* list = _wfopen(name.c_str(), L"r")) {
+            for(int i = 0; i < wanted; ++i)
+                if(!fgets(line, sizeof line, list)) line[0] = 0;
+            fclose(list);
+        }
+        if(sscanf_s(line, "%f %f %f %f", place, place + 1, place + 2, place + 3) != 4) there = 0;
+        Log("replay: place %d of %ls: %s", wanted, name.c_str(), there ? line : "not there");
+    }
+    if(!there) return cut;
+    memcpy(at, place, sizeof at);
+    heading = place[3] * replay_place::kDegree;
+    return cut;
+}
+#endif
+
+View Classify() {
+    const race_camera::Shown& shown = prepared.shown;
+    if(shown.none || !matrix::Finite(prepared.game)) return View::None;
+#ifdef GRID1VR_TEST_HOOKS
+    if(testPlace && shown.replay) return View::Beside;
+#endif
+    const scene::Car& car = prepared.car;
+    if(!prepared.haveCar) return shown.replay ? shown.follows ? View::Following : View::Beside : View::None;
+    const float d[3] = {prepared.game[12] - car.world[12], prepared.game[13] - car.world[13], prepared.game[14] - car.world[14]};
+    bool valid = true;
+    float* const box = prepared.box;
+    for(int axis = 0; axis < 3; ++axis) {
+        const float* row = car.world + axis * 4;
+        const float length = std::sqrt(row[0] * row[0] + row[1] * row[1] + row[2] * row[2]);
+        prepared.at[axis] = length > 0 ? (d[0] * row[0] + d[1] * row[1] + d[2] * row[2]) / length : 0;
+        box[axis] = car.boxMin[axis];
+        box[3 + axis] = car.boxMax[axis];
+        valid = valid && std::isfinite(box[axis]) && std::isfinite(box[3 + axis]) && box[axis] < box[3 + axis] && box[3 + axis] - box[axis] < 15;
+    }
+    if(!valid) { // a car-sized box around its origin
+        constexpr float usual[6] = {-1.2f, -0.5f, -2.6f, 1.2f, 2.0f, 2.6f};
+        memcpy(box, usual, sizeof usual);
+    }
+    if(shown.replay) return shown.fixed ? View::Riding : shown.follows ? View::Following : View::Beside;
+    if(!shown.race) return View::None;
+    if(!shown.onCar) return View::Outside;
+    const float margin = shownView == View::InCar ? kCarMarginToLeave : kCarMargin;
+    for(int axis = 0; axis < 3; ++axis)
+        if(prepared.at[axis] < box[axis] - margin || prepared.at[axis] > box[3 + axis] + margin) return View::Outside;
+    return View::InCar;
+}
+
+// With a camera in a car or on it you go where that goes (steady_cockpit.h). Of the others only the place is yours
+// (replay_place.h): beside the track you stand still, also where the camera drives along, after a car you fly along and turn
+// as it does.
+constexpr float kPlaceFov = 1; // radians: GRID's lens there has as little as 5 degrees, for cars far away
+// GRID cuts away what is nearer than 40 cm there, or up to 1.6 m the more its lens zooms in: some of these cameras are right
+// behind a fence. You would be the one to look through a hole in the ground at your feet then, so for you it is always 40 cm. After
+// a car you may fly as low as 30 cm above the road: there it is 10 cm, as with GRID's cameras on a car.
+#ifdef GRID1VR_TEST_HOOKS
+std::atomic<float> kPlaceCut{0.4f};
+#else
+constexpr float kPlaceCut = 0.4f; // metres
+#endif
+constexpr float kFlightCut = 0.1f;
+float PlaceNear(float nearPlane, float farPlane) {
+    if(prepared.sees == View::Following) return (std::min)(nearPlane, scene::NearFor(kFlightCut, farPlane));
+    return prepared.placed ? (std::min)(nearPlane, scene::NearFor(kPlaceCut, farPlane)) : nearPlane;
+}
+
+#ifdef GRID1VR_TEST_HOOKS
+std::atomic<bool> tellFlight{false};
+
+// Each frame behind a car: the seconds since the one before, then where the car, GRID's camera and you are and which way each looks.
+void TellFlight(float passed, const float* at, float heading) {
+    if(!tellFlight || !prepared.haveCar) return;
+    const float *car = prepared.car.world, *films = prepared.game;
+    Log("flight: %.4f %.4f %.4f %.4f %.3f  %.4f %.4f %.4f %.3f  %.4f %.4f %.4f %.3f", passed, car[12], car[13], car[14], replay_place::Heading(car[8], car[10]) / replay_place::kDegree,
+        films[12], films[13], films[14], replay_place::Heading(prepared.game) / replay_place::kDegree, at[0], at[1], at[2], heading / replay_place::kDegree);
+}
+
+// How fast a shot turned GRID's camera and you, over a tenth of a second each, and in how many pictures you shook as you fly
+// after a car, as seen from there (on a car you go with it: steady_cockpit.h). Told as the next shot begins.
+void NoteTurns(const char* name, bool cut, float game, float yours, const float (&at)[3]) {
+    static char shot[32]{};
+    static float from[2]{}, fastest[2]{}, turned[2]{}, was[2][3]{}, went[2][3]{}, shook = 0, you = 0;
+    static unsigned frames = 0, shaken = 0;
+    static LARGE_INTEGER since{}, began{};
+    static double most = 0; // when you shook most, in seconds
+    const double passed = Milliseconds(since);
+    const float now[2] = {game, yours};
+    if(cut || passed > 500) {
+        if(fastest[0] > 45 || shook > 0.02f)
+            Log("replay: \"%s\" turned GRID's camera by up to %.0f degrees a second, %.0f in all, and you by up to %.0f, %.0f in all; "
+                "it shook you in %u of %u pictures, by up to %.1f cm after %.1f s (%.1f of them you, the others the car)",
+                shot, fastest[0], turned[0], fastest[1], turned[1], shaken, frames, shook * 100, most, you * 100);
+        strcpy_s(shot, name);
+        memset(fastest, 0, sizeof fastest);
+        memset(turned, 0, sizeof turned);
+        frames = shaken = 0;
+        shook = 0;
+        QueryPerformanceCounter(&began);
+    }
+    const float* car = prepared.car.world + 12;
+    const float is[3] = {at[0] - car[0], at[1] - car[1], at[2] - car[2]};
+    if(++frames > 2 && prepared.sees != View::Riding) {
+        const auto jolt = [](const float (&here)[3], const float (&old)[2][3]) {
+            return std::hypot(here[0] - 2 * old[0][0] + old[1][0], here[1] - 2 * old[0][1] + old[1][1], here[2] - 2 * old[0][2] + old[1][2]);
+        };
+        const float by = jolt(is, was);
+        if(by > 0.02f) ++shaken;
+        if(by > shook) {
+            shook = by;
+            you = jolt(at, went);
+            most = Milliseconds(began) / 1000;
+        }
+    }
+    memcpy(was[1], was[0], sizeof was[1]);
+    memcpy(was[0], is, sizeof is);
+    memcpy(went[1], went[0], sizeof went[1]);
+    memcpy(went[0], at, sizeof went[0]);
+    if(frames == 1) {
+    } else if(passed < 100) return;
+    else
+        for(int i = 0; i < 2; ++i) {
+            const float by = std::fabs(std::remainder(now[i] - from[i], replay_place::kTurn)) / replay_place::kDegree;
+            turned[i] += by;
+            fastest[i] = (std::max)(fastest[i], by * 1000 / float(passed));
+        }
+    memcpy(from, now, sizeof from);
+    QueryPerformanceCounter(&since);
+}
+#endif
+
+// How high the road is under a car.
+float RoadUnder(const scene::Car& car) { return car.world[13] + std::clamp(car.boxMin[1], -1.5f, 0.0f) * car.world[5]; }
+
+#ifdef GRID1VR_TEST_HOOKS
+// Where you stand beside the track, and how near the cars came to the place before.
+void NoteStand(bool cut, bool along, float length, const float (&films)[3], const float (&stood)[3], float heading, const replay_place::Passing& passing, const Track* track) {
+    static float nearest = 1e9f, any = 1e9f;
+    static bool past = false;
+    const float* car = prepared.car.world;
+    const float x = car[12] - stood[0], z = car[14] - stood[2], away = std::hypot(x, car[13] - stood[1], z);
+    if(cut) {
+        if(nearest < 1e8f) Log("replay: the car came as near as %.1f m, any car %.1f m", nearest, any);
+        nearest = any = 1e9f;
+        past = false;
+        Log("replay: you stand %.0f m from the car, %.1f m above its road, %.0f m from GRID's camera%s, whose way is %.0f m long; you face %.0f degrees, the car is at %.0f, faces %.0f and goes to %.0f, %.0f m a second",
+            away, stood[1] - RoadUnder(prepared.car), std::hypot(films[0] - stood[0], films[1] - stood[1], films[2] - stood[2]), along ? " that drives along" : "", along ? length : 0,
+            heading / replay_place::kDegree, replay_place::Heading(x, z) / replay_place::kDegree, replay_place::Heading(car[8], car[10]) / replay_place::kDegree, passing.goes / replay_place::kDegree, passing.speed);
+        if(track) {
+            const Road::Spot you = track->road.Find(stood), its = track->road.Find(car + 12);
+            const float under = RoadUnder(prepared.car);
+            float yours[3] = {stood[0], stood[1] - replay_place::kEyes, stood[2]}, at[3] = {car[12], under, car[14]};
+            const bool known = track->ground.Height(yours, yours[1]), hasCar = track->ground.Height(at, at[1]);
+            Log("replay: that is %.1f m beside the road, %.2f m above %s; the car is at %.0f m of %.0f, %.1f m beside the road; its wheels are %.2f m above %s and %.2f m above the road's file",
+                you.beside, stood[1] - (known ? yours[1] : you.height), known ? "the ground" : "the road's file, there is no ground", its.along, track->road.Length(), its.beside,
+                under - at[1], hasCar ? "the ground" : "(no ground)", under - its.height);
+        }
+    }
+    if(!past && away > nearest + 1) {
+        past = true;
+        Log("replay: the car goes away again, it came as near as %.1f m", nearest);
+    }
+    nearest = (std::min)(nearest, away);
+    any = (std::min)(any, scene::NearestCar(stood));
+}
+#endif
+
+void Place() {
+    static replay_place::Shots shots;
+    static replay_place::Flight flight;
+    static replay_place::Stands stands;
+    static replay_place::Way way;
+    static replay_place::Motion motion;
+    static bool along = false; // GRID's camera drives along with the car
+    static float heading = 0, stood[3]{};
+    static LARGE_INTEGER before{};
+    prepared.placed = prepared.cut = false;
+    const float passed = (std::min)(float(Milliseconds(before) / 1000), 0.1f);
+    QueryPerformanceCounter(&before);
+    replay_place::Passing passing{};
+    if(prepared.haveCar) passing = motion.Next(prepared.car.world, passed); // in every frame: the next shot begins with it
+    if(prepared.sees == View::InCar || !PerEye(prepared.sees)) return;
+    float at[3];
+    memcpy(at, prepared.game + 12, sizeof at);
+    const float looks = replay_place::Heading(prepared.game);
+    prepared.cut = shots.Cut(prepared.shown.name, at, GetTickCount64());
+    const float seconds = prepared.cut ? 0 : passed;
+#ifdef GRID1VR_TEST_HOOKS
+    if(prepared.cut && prepared.haveCar) {
+        const float* car = prepared.car.world;
+        const float to[2] = {car[12] - at[0], car[14] - at[2]};
+        Log("replay: \"%s\" (%d) %.0f m from the car, %.1f m above it, looks %.0f degrees, the car is at %.0f and drives to %.0f, its lens %.1f, cut at %.2f m", prepared.shown.name, int(prepared.sees),
+            std::hypot(to[0], to[1]), at[1] - car[13], looks / replay_place::kDegree, replay_place::Heading(to[0], to[1]) / replay_place::kDegree,
+            replay_place::Heading(car[8], car[10]) / replay_place::kDegree, prepared.gameFov / replay_place::kDegree,
+            scene::CutAt(*Floats(prepared.node, scene::kNear), *Floats(prepared.node, scene::kFar)));
+    }
+    if(prepared.sees == View::Riding) NoteTurns(prepared.shown.name, prepared.cut, looks, looks, at);
+#endif
+    if(prepared.sees == View::Riding || (prepared.sees != View::Beside && !GetConfig().levelCamera)) return;
+    if(prepared.sees != View::Beside) { // behind a car in a replay or a race, or the flight past the cars before one
+        const float* const car = prepared.haveCar ? prepared.car.world + 12 : nullptr;
+        if(prepared.shown.follows) flight.Behind(car, seconds, at);
+        heading = looks;
+        if(prepared.sees == View::Following) {
+            heading = flight.Turn(looks, seconds, car, at);
+            flight.AboveGround(heading == looks ? nullptr : track_road::Now(), seconds, at);
+        }
+#ifdef GRID1VR_TEST_HOOKS
+        NoteTurns(prepared.shown.name, prepared.cut, looks, heading, at);
+        TellFlight(passed, at, heading);
+#endif
+    } else {
+        const Track* const track = track_road::Now();
+        if(prepared.cut) {
+            memcpy(stood, at, sizeof stood);
+            if(track) replay_place::OnFeet(*track, prepared.haveCar ? passing.at : nullptr, stood);
+            const auto seen = [&](const float (&from)[3]) { return replay_place::Heading(passing.at[0] - from[0], passing.at[2] - from[2]); };
+            heading = prepared.haveCar ? replay_place::Facing(looks, seen(at), seen(stood), passing.goes) : looks;
+            along = track && prepared.haveCar && race_camera::GoesAlong(way) && stands.Begin(way, at);
+        }
+        if(along && track && prepared.haveCar && stands.Move(*track, passing)) {
+            heading = stands.heading;
+            memcpy(stood, stands.at, sizeof stood);
+            prepared.cut = true;
+        }
+#ifdef GRID1VR_TEST_HOOKS
+        NoteStand(prepared.cut, along, stands.Length(), at, stood, heading, passing, track);
+#endif
+        memcpy(at, stood, sizeof at);
+#ifdef GRID1VR_TEST_HOOKS
+        if(testPlace && ToTestPlace(at, heading)) prepared.cut = true;
+#endif
+    }
+    replay_place::Stand(at, heading, prepared.place);
+    prepared.placed = true;
+}
+
 // The update thread has the main view's camera for the next frame: `locals` are SetCamera's variables.
-void OnPrepared(BYTE* view, BYTE* node, scene::Pose* pose, BYTE* locals) {
+void OnPrepared(BYTE* view, BYTE* node, scene::Pose* poses, BYTE* locals) {
 #ifdef GRID1VR_TEST_HOOKS
     if(drawingMain && InterlockedIncrement(&overlaps) <= 3) Log("stereo: a frame is prepared while one is drawn (%ld so far)", overlaps);
 #endif
@@ -204,20 +482,38 @@ void OnPrepared(BYTE* view, BYTE* node, scene::Pose* pose, BYTE* locals) {
     prepared.shadows = nullptr;
     prepared.view = view;
     prepared.node = node;
-    prepared.pose = pose;
-    prepared.gameFov = 0;
+    prepared.poses = poses;
+    prepared.changed = false;
+    scene::ToWorld(view, *poses, prepared.game);
+    prepared.gameFov = poses->fov;
     NoteRace();
-    prepared.haveCar = scene::PlayerCar(prepared.car);
+    scene::Car yours;
+    const bool haveYours = scene::PlayerCar(yours), follows = prepared.shown.replay && scene::ShownCar(prepared.car);
+    prepared.haveCar = follows || haveYours;
+    prepared.yours = haveYours && (!follows || memcmp(prepared.car.world, yours.world, sizeof yours.world) == 0);
+    if(prepared.yours) prepared.car = yours;
     NoteRestart();
     prepared.aspect = *Floats(node, scene::kAspect);
-    float game[16], matrix[16];
-    scene::ToWorld(view, *pose, game);
+    prepared.sees = Classify();
+    Place();
+    detail::Stand(prepared.placed ? &prepared.place : nullptr);
     detail::OnPrepared();
     wheel_rotation::OnPrepared();
-    prepared.forHead = prepared.fit = detail::HeadView(game, prepared.wide);
+    prepared.forHead = prepared.fit = detail::HeadView(prepared.game, prepared.wide);
+    head_sound::Stand(prepared.placed && prepared.forHead ? prepared.place + 12 : nullptr, prepared.sees == View::Beside);
     if(!prepared.forHead) return;
+    if(prepared.placed) { // what GRID works out from its camera after this, it does for you
+        prepared.changed = true;
+        for(int i = 0; i < 2; ++i) {
+            scene::Place(view, prepared.place, poses[i]);
+            poses[i].fov = kPlaceFov;
+        }
+        *Floats(node, scene::kFov) = kPlaceFov * 180 / kPi;
+    }
     const detail::WideView& wide = prepared.wide;
-    scene::Projection(wide.fov, wide.aspect, *Floats(node, scene::kNear), *Floats(node, scene::kFar), matrix);
+    const float farPlane = *Floats(node, scene::kFar);
+    float matrix[16];
+    scene::Projection(wide.fov, wide.aspect, PlaceNear(*Floats(node, scene::kNear), farPlane), farPlane, matrix);
     PutRows(locals, kRowsProjection, matrix);
     matrix::InvertRigid(wide.world, matrix);
     PutRows(locals, kRowsView, matrix);
@@ -303,8 +599,23 @@ DWORD WINAPI HookWait(DWORD count, const HANDLE* handles, BOOL all, DWORD timeou
 // ---- shadows ----
 // The sun's shadow maps are fitted once a frame, to the game's own view: they hold still when the head
 // moves. That view is widened here to both eyes', and the second eye uses the maps the first one drew.
+//
+// Beside the track you turn far around after a car, to where the maps do not reach any more. There they turn
+// after you, but only when you look this far to a side of them.
+constexpr float kShadowsTurn = 25 * replay_place::kDegree;
+void TurnShadows(scene::Pose& pose) {
+    static float turned = 0; // from the way you stand
+    const float stands = replay_place::Heading(prepared.place);
+    const float looks = std::remainder(replay_place::Heading(prepared.wide.world) - stands, replay_place::kTurn);
+    if(std::fabs(std::remainder(looks - turned, replay_place::kTurn)) > kShadowsTurn) turned = looks;
+    float world[16];
+    replay_place::Stand(prepared.place + 12, stands + turned, world);
+    scene::Place(prepared.view, world, pose);
+}
+
 void WidenForShadows() {
-    scene::Pose& pose = *prepared.pose;
+    scene::Pose& pose = *prepared.poses;
+    if(prepared.placed && GetConfig().shadows == 1) TurnShadows(pose);
     float& aspect = *Floats(prepared.node, scene::kAspect);
     const float gameTanY = std::tan(pose.fov / 2);
     const float tanY = (std::max)(prepared.wide.reachY, gameTanY); // never narrower than the game's own view
@@ -313,7 +624,7 @@ void WidenForShadows() {
     static bool told = false;
     if(!told) Log("stereo: shadows fitted to GRID's camera, %.1f degrees high and %.3f wide for the eyes (GRID's %.1f, %.3f)", 2 * std::atan(tanY) * 180 / kPi, tanX / tanY, pose.fov * 180 / kPi, prepared.aspect);
     told = true;
-    prepared.gameFov = pose.fov;
+    prepared.changed = true;
     pose.fov = 2 * std::atan(tanY);
     aspect = tanX / tanY;
     // What throws a shadow keeps the distance GRID gives it, whatever the field of view.
@@ -346,44 +657,11 @@ uint32_t __fastcall HookNodeAsk(BYTE* node, void*, BYTE* other, const void* type
     return result;
 }
 
-// ---- which camera the race shows ----
-// In the car or on it (cockpit, dashboard, bonnet, bumper): GRID says that it shows such a view of the
-// player's car, and its camera is there, not still on its way: inside the car's box, grown by kCarMargin.
-// The menus' garage has the same car and view with a camera of its own, and is not a race. Everything
-// else in a race, chase cameras, flybys, replays, is outside: on the flat screen, unless
-// GRID1VR_STEREO_OUTSIDE=1.
-//
-// Changing its cameras GRID shows another one for a frame or two. So the last picture in 3D stays for a
-// moment before the flat screen comes up, and none is drawn in between.
-constexpr float kCarMargin = 0.75f, kCarMarginToLeave = 1.5f;
-constexpr ULONGLONG kPassing = 60, kStays = 500, kBreak = 250; // milliseconds
+// ---- what is shown ----
+// Changing its cameras GRID shows another one for a frame or two, and none while it loads a replay. So the last
+// picture in 3D stays for a moment before the flat screen comes up, and none is drawn in between.
+constexpr ULONGLONG kPassing = 60, kChanging = 2000, kStays = 500, kBreak = 250; // milliseconds
 enum class Show { Flat, Eyes, Last, Before }; // Last: the last picture in 3D; Before: the last one on the screen
-enum class View { None, InCar, Outside };
-View shownView = View::None;
-bool PerEye(View view) { return view == View::InCar || (view == View::Outside && GetConfig().stereoOutside); }
-
-View Classify(const scene::Car* car, const float* world, float (&local)[3], float (&box)[6]) {
-    if(!prepared.shown.race || !car) return View::None;
-    const float d[3] = {world[12] - car->world[12], world[13] - car->world[13], world[14] - car->world[14]};
-    bool valid = true;
-    for(int axis = 0; axis < 3; ++axis) {
-        const float* row = car->world + axis * 4;
-        const float length = std::sqrt(row[0] * row[0] + row[1] * row[1] + row[2] * row[2]);
-        local[axis] = length > 0 ? (d[0] * row[0] + d[1] * row[1] + d[2] * row[2]) / length : 0;
-        box[axis] = car->boxMin[axis];
-        box[3 + axis] = car->boxMax[axis];
-        valid = valid && std::isfinite(box[axis]) && std::isfinite(box[3 + axis]) && box[axis] < box[3 + axis] && box[3 + axis] - box[axis] < 15;
-    }
-    if(!valid) { // a car-sized box around its origin
-        constexpr float usual[6] = {-1.2f, -0.5f, -2.6f, 1.2f, 2.0f, 2.6f};
-        memcpy(box, usual, sizeof usual);
-    }
-    if(!prepared.shown.onCar) return View::Outside;
-    const float margin = shownView == View::InCar ? kCarMarginToLeave : kCarMargin;
-    for(int axis = 0; axis < 3; ++axis)
-        if(local[axis] < box[axis] - margin || local[axis] > box[3 + axis] + margin) return View::Outside;
-    return View::InCar;
-}
 
 // Every race begins with some frames from the cockpit, also where an introduction from outside or a film
 // comes next: up to a third of a second of them. Until GRID stays with a camera, the loading screen stays.
@@ -396,25 +674,26 @@ bool Starting(View view) {
     return prepared.starting;
 }
 
-Show StereoView(const scene::Car* car, const float* world) {
+Show StereoView() {
     static ULONGLONG leaving = 0;
-    float local[3]{}, box[6]{};
-    const View view = Classify(car, world, local, box);
+    const race_camera::Shown& shown = prepared.shown;
+    const View view = prepared.sees;
     if(prepared.starting && Starting(view)) return Show::Before;
     if(PerEye(shownView) && !PerEye(view)) {
         const ULONGLONG now = GetTickCount64();
         if(!leaving) leaving = now;
-        if(now - leaving < kPassing) return Show::Last;
+        if(now - leaving < (shown.none && !shown.between && GetConfig().stereoReplays ? kChanging : kPassing)) return Show::Last;
     }
     leaving = 0;
     if(view != shownView) {
         shownView = view;
+        static constexpr const char* kSeen[] = {"none", "in the car", "outside the car", "beside the track", "on a car", "flying after a car"};
+        const float *at = prepared.at, *box = prepared.box;
         static unsigned lines = 0;
-        if(view == View::None) Log("stereo: %s: flat screen", prepared.shown.race ? "no car" : "no race");
+        if(view == View::None) Log("stereo: %s: flat screen", shown.none ? "no camera" : shown.race ? "no car" : "no race");
         else if(lines++ < 400)
-            Log("stereo: camera \"%s\" %s the car (%.2f, %.2f up, %.2f along it; its box %.2f..%.2f, %.2f..%.2f, %.2f..%.2f; its body %s): %s", prepared.shown.name,
-                view == View::InCar ? "in" : "outside", local[0], local[1], local[2], box[0], box[3], box[1], box[4], box[2], box[5],
-                car->bodyShown ? "shown" : "left out", PerEye(view) ? "per eye" : "flat screen");
+            Log("stereo: camera \"%s\" %s (%.2f, %.2f up, %.2f along it; its box %.2f..%.2f, %.2f..%.2f, %.2f..%.2f; its body %s): %s", shown.name, kSeen[int(view)],
+                at[0], at[1], at[2], box[0], box[3], box[1], box[4], box[2], box[5], prepared.car.bodyShown ? "shown" : "left out", PerEye(view) ? "per eye" : "flat screen");
     }
     return PerEye(shownView) ? Show::Eyes : Show::Flat;
 }
@@ -519,10 +798,14 @@ void ReportTimes(double ms, double first) {
     passes = {};
 }
 
-// The game's own picture. The shadow maps' wider fit of a frame that was prepared for the eyes ends here.
+// The game's own picture, with its own camera also where the frame was prepared for the eyes.
 uint32_t DrawFlat(BYTE* view, void* context, const scene::Pose* a, const scene::Pose* b, BYTE* node) {
     eye_motion::Forget();
-    if(prepared.gameFov > 0 && a == prepared.pose) prepared.pose->fov = prepared.gameFov;
+    if(prepared.changed && a == prepared.poses)
+        for(int i = 0; i < 2; ++i) {
+            scene::Place(view, prepared.game, prepared.poses[i]);
+            prepared.poses[i].fov = prepared.gameFov;
+        }
     return realDraw(view, nullptr, context, a, b, node);
 }
 
@@ -539,10 +822,10 @@ uint32_t __fastcall HookDraw(BYTE* view, void*, void* context, const scene::Pose
 #ifdef GRID1VR_TEST_HOOKS
     const DrawingMain drawing;
 #endif
-    float head[16];
-    scene::ToWorld(view, *b, head);
-    eye_shaders::Viewer(device, head + 12);
-    const Show show = !node || node != scene::CameraOf(view) ? Show::Flat : StereoView(prepared.haveCar ? &prepared.car : nullptr, head);
+    const bool known = view == prepared.view && a == prepared.poses; // else a view that was not prepared
+    if(!known) scene::ToWorld(view, *b, prepared.game);
+    eye_shaders::Viewer(device, prepared.game + 12);
+    const Show show = !known || !node || node != scene::CameraOf(view) ? Show::Flat : StereoView();
     if(show == Show::Last && vr::RepeatStereoFrame()) {
         detail::OnMissedFrame();
         return DrawFlat(view, context, a, b, node);
@@ -555,15 +838,34 @@ uint32_t __fastcall HookDraw(BYTE* view, void*, void* context, const scene::Pose
     }
     if(prepared.newRace) vr::RecenterNext();
     prepared.newRace = false;
-    if(!vr::GetStereoEyes(device, eyes)) {
+    seated = shownView == View::InCar || (shownView == View::Riding && prepared.shown.onCar && prepared.yours);
+    if(!vr::GetStereoEyes(device, eyes, seated)) {
         detail::OnMissedFrame();
         return DrawFlat(view, context, a, b, node);
     }
     drawThread = GetCurrentThreadId();
-    float game[16];
-    memcpy(game, head, sizeof game);
-    if(shownView != View::InCar) steady_cockpit::Reset();
-    else if(prepared.haveCar) steady_cockpit::Apply(prepared.car, head, race_pause::Held());
+    static View before = View::None;
+    if(prepared.cut || shownView != before) {
+        steady_cockpit::Reset();
+        eye_motion::Forget();
+        before = shownView;
+    }
+    const float(&game)[16] = prepared.game;
+    float head[16];
+    memcpy(head, prepared.placed ? prepared.place : game, sizeof head);
+    if(shownView == View::InCar || shownView == View::Riding) steady_cockpit::Apply(prepared.car, head, race_pause::Held());
+    float level[16];
+    steady_cockpit::LevelTurn(level);
+    // The first frame in 3D was still prepared for GRID's own view: that is much less than you see, and beside the
+    // track only what its lens shows. It is left out, and the next one is for your head.
+    static bool leftOut = false;
+    if(prepared.forHead || (!GetConfig().cullHead && !prepared.placed)) leftOut = false;
+    else if(!leftOut) {
+        leftOut = true;
+        detail::OnStereoFrame(eyes, level);
+        if(!vr::RepeatStereoFrame()) vr::RepeatScreen();
+        return DrawFlat(view, context, a, b, node);
+    }
 
     float each[2][16], middle[3];
     for(int index = 0; index < 2; ++index) matrix::Multiply(eyes[index].eyePose, head, each[index]);
@@ -577,11 +879,12 @@ uint32_t __fastcall HookDraw(BYTE* view, void*, void* context, const scene::Pose
     LARGE_INTEGER start;
     QueryPerformanceCounter(&start);
     camera = node;
-    const float nearPlane = *Floats(view, scene::kViewNear); // drawing the car's interior leaves its own there
+    float& viewNear = *Floats(view, scene::kViewNear); // drawing the car's interior leaves its own there
+    const float gameNear = viewNear, nearPlane = PlaceNear(gameNear, *Floats(node, scene::kFar));
     for(int index = 0; index < 2 && !result; ++index) {
         eye = index;
         perf::Begin(index ? perf::SecondEye : perf::FirstEye);
-        *Floats(view, scene::kViewNear) = nearPlane;
+        viewNear = nearPlane;
         const vr::Eye& e = eyes[index];
         const float(&world)[16] = each[index];
         scene::Pose pose;
@@ -589,7 +892,8 @@ uint32_t __fastcall HookDraw(BYTE* view, void*, void* context, const scene::Pose
         scene::Place(view, world, pose);
         pose.fov = 2 * std::atan((e.tanUp - e.tanDown) / 2);
         eye_motion::Before(view, index);
-        if(index == 0) exposure::Begin(game, prepared.gameFov > 0 ? prepared.gameFov : b->fov, world, e);
+        // Beside the track there is no dark cockpit around you: as bright as what you look at asks for.
+        if(index == 0) exposure::Begin(prepared.placed ? world : game, prepared.placed ? kPlaceFov : prepared.gameFov, world, e);
         result = realDraw(view, nullptr, context, &pose, &pose, node); // sets the camera itself, through HookUpdateProjection
         cockpit_panels::End();
         exposure::End();
@@ -601,11 +905,10 @@ uint32_t __fastcall HookDraw(BYTE* view, void*, void* context, const scene::Pose
     camera = nullptr;
     perf::Begin(perf::After);
     ReportTimes(Milliseconds(start), first);
+    if(prepared.placed) viewNear = gameNear;
     setCamera(view, nullptr, node, b, *Floats(node, scene::kFar)); // as the game's own drawing leaves it
-    float level[16];
-    steady_cockpit::LevelTurn(level);
     detail::OnStereoFrame(eyes, level);
-    name_tags::OnStereoFrame(eyes, game, prepared.gameFov > 0 ? prepared.gameFov : b->fov, head);
+    name_tags::OnStereoFrame(eyes, game, prepared.gameFov, head);
     if(result) {
         Log("stereo: GRID could not draw an eye (%u)", result);
         return result;
@@ -630,13 +933,16 @@ uint32_t __fastcall HookDraw(BYTE* view, void*, void* context, const scene::Pose
 
 double EyePassMs() noexcept { return lastPassMs; }
 #ifdef GRID1VR_TEST_HOOKS
+void TestPlace(int number) noexcept { testPlace = number; }
+void TestPlaceCut(int centimetres) noexcept { kPlaceCut = centimetres / 100.0f; }
+void TellFlight(bool tell) noexcept { tellFlight = tell; }
 void TimesFromNow() noexcept { passes = {}; }
 #endif
 const char* Unavailable() noexcept { return realDraw ? nullptr : unavailable; }
 bool Drawing() noexcept { return eye >= 0; }
 bool SecondEye() noexcept { return eye == 1 && OwnThread(); }
 bool Recent() noexcept { return lastStereoTick && GetTickCount64() - lastStereoTick <= 1000; }
-bool InCar() noexcept { return Recent() && shownView == View::InCar; }
+bool InCar() noexcept { return Recent() && PerEye(shownView) && seated; }
 
 bool EyeFrustum(float& sx, float& sy, float& ox, float& oy) noexcept {
     if(eye < 0 || !OwnThread()) return false;
@@ -698,6 +1004,7 @@ void Install() noexcept {
     else if(build::MatchesAll("stereo: the shadows' fit", fit)) fitReturn = fit[0].at + kFitReturns;
     eye_motion::Install();
     detail::Install();
+    if(config.stereoReplays) track_road::Install();
 }
 
 void OnReset() noexcept {

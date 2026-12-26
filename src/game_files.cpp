@@ -70,6 +70,20 @@ void Traced(const char* what, const char* path, bool worked) {
 void Traced(const char*, const char*, bool) {}
 #endif
 
+struct {
+    std::wstring name;
+    void (*opened)(const wchar_t* path);
+} watched;
+volatile LONG watches = 0; // that does not change any more
+
+void Opened(const wchar_t* path) {
+    if(!EndsWith(path, watched.name)) return;
+    const DWORD error = GetLastError();
+    wchar_t full[MAX_PATH]{}; // GRID may have it from its own folder on
+    if(const DWORD length = GetFullPathNameW(path, MAX_PATH, full, nullptr); length && length < MAX_PATH) watched.opened(full);
+    SetLastError(error);
+}
+
 using CreateWFn = HANDLE(WINAPI*)(LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
 using CreateAFn = HANDLE(WINAPI*)(LPCSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
 CreateWFn realCreateW{};
@@ -79,6 +93,7 @@ HANDLE WINAPI HookCreateW(LPCWSTR name, DWORD access, DWORD share, LPSECURITY_AT
     if(!(access & GENERIC_WRITE))
         if(const wchar_t* copy = CopyFor(name)) name = copy;
     const HANDLE file = realCreateW(name, access, share, security, disposition, flags, like);
+    if(watches && name && file != INVALID_HANDLE_VALUE && !(access & GENERIC_WRITE)) Opened(name);
 #ifdef GRID1VR_TEST_HOOKS
     if(name && trace != INVALID_HANDLE_VALUE) {
         char narrow[MAX_PATH]{};
@@ -99,6 +114,11 @@ const wchar_t* CopyFor(const char* path) {
 HANDLE WINAPI HookCreateA(LPCSTR name, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES security, DWORD disposition, DWORD flags, HANDLE like) {
     if(const wchar_t* copy = access & GENERIC_WRITE ? nullptr : CopyFor(name)) return realCreateW(copy, access, share, security, disposition, flags, like);
     const HANDLE file = realCreateA(name, access, share, security, disposition, flags, like);
+    if(watches && name && file != INVALID_HANDLE_VALUE && !(access & GENERIC_WRITE)) {
+        wchar_t wide[MAX_PATH]{};
+        MultiByteToWideChar(CP_ACP, 0, name, -1, wide, MAX_PATH - 1);
+        Opened(wide);
+    }
     Traced(access & GENERIC_WRITE ? "writes" : "reads", name, file != INVALID_HANDLE_VALUE);
     return file;
 }
@@ -219,6 +239,13 @@ bool Serve(const wchar_t* name, const std::wstring& copy) noexcept {
     served[servedCount].copy = copy;
     InterlockedIncrement(&servedCount);
     return true;
+}
+
+void Watch(const wchar_t* name, void (*opened)(const wchar_t* path)) noexcept {
+    if(watches || !Hooked()) return;
+    watched.name = name;
+    watched.opened = opened;
+    InterlockedExchange(&watches, 1);
 }
 
 static void ServeBelow(const std::wstring& root, const std::wstring& below) {

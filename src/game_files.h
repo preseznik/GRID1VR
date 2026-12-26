@@ -17,6 +17,8 @@ bool Serve(const wchar_t* name, const std::wstring& copy) noexcept;
 // The files in this folder and below it for GRID's own of the same names, and for files GRID does not
 // have (GRID1VR_FILES: the launcher's controls).
 void ServeFolder(const wchar_t* folder) noexcept;
+// From now on `opened` hears of each file of that name that is opened to be read, with its path. One name only.
+void Watch(const wchar_t* name, void (*opened)(const wchar_t* path)) noexcept;
 #ifdef GRID1VR_TEST_HOOKS
 // GRID1VR_FILE_TRACE=1: what GRID looks for, reads and writes, in <log folder>\files.txt. From DllMain.
 void Trace() noexcept;

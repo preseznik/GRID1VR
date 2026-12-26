@@ -82,6 +82,10 @@ constexpr struct {
     void (*set)(Config&, int);
 } kOptions[] = {
     {"outside", [](Config& c, int v) { c.stereoOutside = v != 0; }},
+    {"replays", [](Config& c, int v) { c.stereoReplays = v != 0; }},
+    {"place", [](Config&, int v) { stereo::TestPlace(v); }}, // beside the track: the place of that number in the track's list
+    {"place_cut", [](Config&, int v) { stereo::TestPlaceCut(v); }},
+    {"flight", [](Config&, int v) { stereo::TellFlight(v != 0); }},
     {"steady", [](Config& c, int v) { c.steadyCockpit = v != 0; }},
     {"near", [](Config& c, int v) { c.nearCm = unsigned(v); }},
     {"tilt", [](Config& c, int v) { c.levelCamera = v == 0; }}, // 1 as GRID has it
@@ -91,6 +95,7 @@ constexpr struct {
     {"mirror", [](Config& c, int v) { c.mirror = unsigned(v); }},
     {"lod", [](Config& c, int v) { c.carLod = unsigned(v); }},
     {"cull", [](Config& c, int v) { c.cullHead = v != 0; }},
+    {"shadows", [](Config& c, int v) { c.shadows = unsigned(v); }}, // 1 or 2: 0 only from the start
     {"smoke", [](Config& c, int v) { c.particles = v != 0; }},
     {"leaves", [](Config& c, int v) { c.leaves = v != 0; }},
     {"sound", [](Config& c, int v) { c.headSound = v != 0; }},

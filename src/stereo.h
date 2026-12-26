@@ -3,7 +3,7 @@
 #include "vr_screen.h"
 
 // Per-eye stereo for the 3D scene: the main view's draw runs once per eye with the eye's camera, in
-// the car; outside it the game shows on the flat virtual screen.
+// the car and in replays; everything else is on the flat virtual screen.
 namespace grid1vr::stereo {
 
 void Install() noexcept; // at game code ready
@@ -12,6 +12,9 @@ void OnReset() noexcept; // before IDirect3DDevice9::Reset
 double EyePassMs() noexcept;
 #ifdef GRID1VR_TEST_HOOKS
 void TimesFromNow() noexcept; // the next average in the log begins here
+void TestPlace(int number) noexcept; // in a replay you stand at that place of a list (GRID1VR_TEST_PLACES: the folder with a list for each track); 0 as usual
+void TestPlaceCut(int centimetres) noexcept; // from where on you see what is before you there
+void TellFlight(bool tell) noexcept;         // flying after a car: where it, GRID's camera and you are in each picture, into the log
 #endif
 // Why this session has no 3D (null when the eye passes are in place): for the VR key's log line.
 const char* Unavailable() noexcept;

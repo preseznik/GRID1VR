@@ -19,7 +19,7 @@ internal static class BinaryXml
             {
                 if (!Chunk(data, at)) { at++; continue; }
                 int body = at + 8, size = Number(data, at + 4);
-                if (size < 0 || body + size > data.Length) return;
+                if (size < 0 || size > data.Length - body) return;
                 if (Chunk(data, body)) Walk(body, body + size);
                 else parts.TryAdd(data[at], (body, size));
                 at = body + size;

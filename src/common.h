@@ -19,12 +19,14 @@ struct Config {
     bool vr{};                // GRID1VR_VR=1: OpenXR output; implies on12
     bool stereo{true};        // GRID1VR_STEREO=0: VR shows the flat virtual screen even in the car
     // GRID1VR_STEREO_OUTSIDE=1: also per eye when the race camera is outside the car (chase,
-    // flybys, replays); by default those are on the flat virtual screen.
+    // flybys); by default those are on the flat virtual screen.
     bool stereoOutside{};
+    bool stereoReplays{true}; // GRID1VR_STEREO_REPLAYS=0: instant replays, Flashback and the replay after a race are on the flat screen
     bool steadyCockpit{true}; // GRID1VR_STEADY_COCKPIT=0: the game's head and body movement in the cockpit stays
     bool cockpitStart{true};  // GRID1VR_COCKPIT_START=0: races start in the game's saved view, not the cockpit view
     // GRID1VR_SHADOWS: 1 (default) fits the sun's shadow maps to the game's own camera, widened to both
-    // eyes' field of view, so they hold still when the head moves; 0 leaves them to the game.
+    // eyes' field of view, so they hold still when the head moves (beside the track they turn after it in
+    // steps; not with 2); 0 leaves them to the game.
     unsigned shadows{1};
     bool fpsDisplay{};        // GRID1VR_FPS=1: frame rate display in the headset from the start (its key toggles it)
     // GRID1VR_CAR_LOD: 1 (default) picks the cars' level of detail by distance alone in VR; 0 keeps

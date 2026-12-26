@@ -76,5 +76,10 @@ struct Car {
     bool bodyShown;               // false: the game leaves the body out, as it does for its cameras inside
 };
 bool PlayerCar(Car& car) noexcept; // false outside a race
+// The car that the camera shown is on or looks at, in a replay the one it follows. False when there is none.
+bool ShownCar(Car& car) noexcept;
+#ifdef GRID1VR_TEST_HOOKS
+float NearestCar(const float* to) noexcept; // how far the nearest of all cars is from there, in metres
+#endif
 
 } // namespace grid1vr::scene

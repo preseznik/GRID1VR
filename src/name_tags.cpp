@@ -36,16 +36,19 @@ bool leaveOut = false;
 std::mutex lastLock;
 ViewPlace last{};
 ULONGLONG lastTick = 0;
+bool lastElsewhere = false; // you were not where GRID's camera was: it knows nothing of the cars' places in your view
 
 void Move(float* at, float distance, const char* name) {
     ViewPlace view;
+    bool elsewhere;
     {
         std::lock_guard guard(lastLock);
         if(!lastTick || GetTickCount64() - lastTick > kOld) return;
         view = last;
+        elsewhere = lastElsewhere;
     }
     float moved[2] = {at[0], at[1]};
-    if(!OnHud(view, distance, moved)) moved[0] = moved[1] = kNowhere;
+    if(elsewhere || !OnHud(view, distance, moved)) moved[0] = moved[1] = kNowhere;
     static ULONGLONG told = 0;
     if(!told || GetTickCount64() - told >= kTellEvery) {
         told = GetTickCount64();
@@ -114,6 +117,7 @@ void OnStereoFrame(const vr::Eye (&eyes)[2], const float (&game)[16], float fov,
     view.hud = vr::HudNow();
     std::lock_guard guard(lastLock);
     last = view;
+    lastElsewhere = std::hypot(game[12] - cockpit[12], game[13] - cockpit[13], game[14] - cockpit[14]) > 2;
     lastTick = GetTickCount64();
 }
 

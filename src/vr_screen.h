@@ -65,8 +65,8 @@ struct Eye {
 };
 
 // Game thread, before the main scene renders: true if this frame should be drawn in stereo, with
-// both eyes filled in.
-bool GetStereoEyes(IDirect3DDevice9* device, Eye (&eyes)[2]) noexcept;
+// both eyes filled in. `seated`: you sit in the car, with the seat where the player has moved it.
+bool GetStereoEyes(IDirect3DDevice9* device, Eye (&eyes)[2], bool seated) noexcept;
 
 // The next stereo frame puts the cockpit's middle where the head is then: for a new race. Back from the
 // flat screen (a pause, another camera) the cockpit is where it was.

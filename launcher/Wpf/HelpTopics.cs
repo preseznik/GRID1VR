@@ -69,7 +69,7 @@ internal static class HelpTopics
             """),
         new("Cockpit", "Cockpit", s => $"""
             ## What is in 3D
-            The cockpit, bonnet and bumper views are. GRID's chase cameras, the garage, replays and the pause menu are on the flat screen, because a camera that moves without you is uncomfortable. {Switch(s)} puts the whole race on the flat screen, and back.
+            The race from the cockpit, the bonnet and the bumper, and replays: there you stand beside the track or ride on the car, as GRID changes its cameras. The chase cameras, the garage and GRID's films are on the flat screen, because a camera that moves without you can be uncomfortable. Under **View** you can have the chase cameras in 3D too, or the replays on the flat screen. {Switch(s)} puts the whole race on the flat screen, and back.
 
             ## Seat
             Look straight ahead and press {Recentre(s)}. If you sit too low, too far back or to one side after that, hold **Ctrl** and use the numpad: 8 and 2 move you forward and back, 4 and 6 to the sides, 9 and 3 up and down, and 5 puts the seat back. The settings panel, {Panel(s)}, does the same.
@@ -79,7 +79,7 @@ internal static class HelpTopics
             GRID's steering wheel turns less than most real ones. **Turns as far as your own wheel** makes it stand as yours does, degree for degree: set the rotation to what your wheel's own software says. With a controller it turns as GRID turns it.
 
             ## If you feel unwell
-            Leave **Steady camera** and **Keep the horizon level** on, and **Outside cameras in 3D too** off. Take a break as soon as you notice it. It gets easier over the first days.
+            Leave **Steady camera** and **Keep the horizon level** on, and **Chase cameras in 3D too** off. If it happens in replays, turn **Replays in 3D** off as well. Take a break as soon as you notice it. It gets easier over the first days.
 
             ## Race HUD and menu screen
             Both are panels in the room around you. Set their distance and size here, or in the settings panel while you look at them. Parts of the race HUD you do not need can be left out in VR; on the monitor it stays whole.

@@ -26,8 +26,8 @@ enum class Event { None, Opened, Changed, Saved, Cancelled };
 
 // Game thread, once per XR frame: reads the keys while the game window has the focus and edits
 // values live (Cancelled: values are back to what they were when the panel opened). race: a race is
-// in front of you, not the menus; the panel opens on a page that shows there.
-Event Poll(Values& values, bool race) noexcept;
+// in front of you, not the menus, `seated`: you sit in your car, not beside the track. The panel opens on a page that shows there.
+Event Poll(Values& values, bool race, bool seated) noexcept;
 bool IsOpen() noexcept;
 // VR has stopped: closes the panel, which nobody can see any more. What was changed stays, unsaved.
 void Leave() noexcept;

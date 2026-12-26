@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2
+
+- **Replays in 3D**: in instant replays, Flashback, crash films and the replay after a race you now stand beside the track or ride on the car, and hear the cars from there. You can turn it off on the Cockpit page.
+- **Chase cameras**, if you have them in 3D, keep the horizon level and no longer jump in a crash.
+- **Fixed: the launcher closed by itself as it opened.** That happened every time once you had closed it on its System page.
+
 ## 0.1.1
 
 - **GRID does not have to be from Steam any more.** A copy from a disc or another store should work in VR too. It has to be version 1.30; an older one becomes that with the official patch 1.3. This is only tested with GRID from Steam, so please report how yours runs.

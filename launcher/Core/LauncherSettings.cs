@@ -32,7 +32,8 @@ internal sealed class LauncherSettings
     // The race in 3D.
     public bool CockpitStart { get; set; } = true;
     public bool SteadyCockpit { get; set; } = true;
-    public bool StereoOutside { get; set; }        // 3D in chase, bonnet and replay cameras too
+    public bool StereoReplays { get; set; } = true; // 3D in replays: beside the track or on a car
+    public bool StereoOutside { get; set; }        // 3D in the chase cameras and the views before the start too
     public bool HideDriver { get; set; }
     public bool WheelFollows { get; set; }         // the cockpit's steering wheel turns as far as the player's own
     public int WheelRotation { get; set; } = 900;  // of the player's wheel, lock to lock in degrees
@@ -138,7 +139,7 @@ internal sealed class LauncherSettings
             ["GRID1VR_CULL_HEAD"] = Flag(DetailAllAround),
             ["GRID1VR_COCKPIT_START"] = Flag(CockpitStart),
             ["GRID1VR_STEADY_COCKPIT"] = Flag(SteadyCockpit),
-            ["GRID1VR_STEREO_OUTSIDE"] = Flag(StereoOutside),
+            ["GRID1VR_STEREO_REPLAYS"] = Flag(StereoReplays), ["GRID1VR_STEREO_OUTSIDE"] = Flag(StereoOutside),
             ["GRID1VR_HIDE_DRIVER"] = Flag(HideDriver),
             ["GRID1VR_WHEEL_ROTATION"] = WheelFollows ? Number(Math.Clamp(WheelRotation, 90, 2520)) : "0",
             ["GRID1VR_LEVEL_HORIZON"] = Flag(LevelHorizon),
