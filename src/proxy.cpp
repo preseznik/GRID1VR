@@ -2,6 +2,7 @@
 #include "code_check.h"
 #include "desktop_change.h"
 #include "device_buttons.h"
+#include "stay_awake.h"
 #include "game_code.h"
 #include "game_files.h"
 #include "head_sound.h"
@@ -102,6 +103,7 @@ static void WINAPI HookExitProcess(UINT code) {
     using namespace grid1vr;
     if(GetConfig().vr) vr::Shutdown();
     device_buttons::Stop();
+    stay_awake::Stop();
     quit_watch::Poll();
     code_check::Compare("as GRID ends", true);
     Log("GRID quits (exit code %u)", code);
@@ -202,6 +204,7 @@ static void OnGameCodeReady() {
     quit_watch::Install();
     ffb_scale::Install();
     pad_rumble::Install();
+    if(!config.vr) stay_awake::Begin();
     eye_resolution::Install();
     stereo::Install();
     particles::Install();

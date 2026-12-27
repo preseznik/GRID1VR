@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.3
+
+- **Take the headset off, and the race waits.** Put it on again, and three seconds later you drive on. A race against people online does not wait. You can turn it off on the Drive page.
+- **The monitor stays on** while you drive without VR. Until now Windows could turn it off in the middle of a long race, because a wheel or controller does not count for it.
+- **Fixed: GRID closed as a Demolition Derby started in VR.**
+
 ## 0.1.2
 
 - **Replays in 3D**: in instant replays, Flashback, crash films and the replay after a race you now stand beside the track or ride on the car, and hear the cars from there. You can turn it off on the Cockpit page.

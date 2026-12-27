@@ -49,7 +49,7 @@ add_library(d3d9 SHARED
   src/wheel_rotation.cpp src/race_task.cpp src/race_camera.cpp src/track_ground.cpp src/track_road.cpp src/race_pause.cpp src/cockpit_start.cpp
   src/eye_shaders.cpp src/shader_rewrite.cpp src/eye_motion.cpp src/game_files.cpp src/picture_effects.cpp src/hud_parts.cpp src/hud_blend.cpp src/cockpit_panels.cpp src/mirror_picture.cpp src/particles.cpp src/exposure.cpp
   src/perf_display.cpp src/perf_summary.cpp src/screenshot.cpp
-  src/input_filter.cpp src/device_buttons.cpp src/ffb_scale.cpp src/pad_rumble.cpp
+  src/input_filter.cpp src/device_buttons.cpp src/stay_awake.cpp src/ffb_scale.cpp src/pad_rumble.cpp
   src/startup_movies.cpp src/background_play.cpp src/menu_flow.cpp src/own_controls.cpp src/wheel_input.cpp src/name_tags.cpp src/race_start.cpp src/head_sound.cpp
   src/vtable_slots.c src/version.rc "${CMAKE_BINARY_DIR}/exports.def")
 # Test-only hooks (virtual gamepad and keyboard, frame traces): tools\build.ps1 -TestHooks, never a release.

@@ -22,4 +22,16 @@ struct Picture {
 
 bool Paint(const Picture& picture, BYTE* pixels) noexcept;
 
+// The sign of a race that waits for the headset (race_pause.cpp), in the headset and in GRID's window.
+constexpr unsigned kSignWidth = 960, kSignHeight = 256;
+
+struct Sign {
+    enum class Says { Nothing, HeadsetOff, GoesOn, VrOver } says = Says::Nothing;
+    unsigned seconds = 0; // until it goes on
+    explicit operator bool() const noexcept { return says != Says::Nothing; }
+    unsigned Version() const noexcept { return unsigned(says) << 8 | seconds; } // of its picture
+};
+
+bool Paint(const Sign& sign, BYTE* pixels) noexcept; // kSignWidth x kSignHeight, as above
+
 } // namespace grid1vr::panel

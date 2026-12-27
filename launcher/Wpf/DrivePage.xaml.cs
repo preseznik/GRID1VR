@@ -43,6 +43,7 @@ internal sealed partial class DrivePage : SettingsPage
         List(RaceDifficulty, (s, id) => s.RaceDifficulty = Number(id));
         Bind(SkipIntro, s => s.SkipIntro, (s, v) => s.SkipIntro = v);
         Bind(BackgroundPlay, s => s.BackgroundPlay, (s, v) => s.BackgroundPlay = v);
+        Bind(HeadsetPause, s => s.HeadsetPause, (s, v) => s.HeadsetPause = v);
         Ui.Tip(Folder, "The folder with grid.exe in it. The list has every GRID found on this PC.");
         Ui.Tip(Vsync, "On holds the frame rate to the monitor's, without tearing.");
         Ui.Tip(OpenPhotos, LauncherState.PhotosFolder);

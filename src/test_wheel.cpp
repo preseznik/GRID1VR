@@ -87,6 +87,16 @@ void ReadScript() {
     }
 }
 
+// Where an axis stands, -1 to 1: by the script, or by the test driver's hands and feet.
+double Stands(unsigned device, unsigned axis) {
+    SHORT stick;
+    BYTE go, slow;
+    const bool steers = device == 0 && axis == 0;
+    const int pedal = count > 1 ? (device == 1 && axis < 2 ? int(axis) : -1) : axis == 1 || axis == 2 ? int(axis) - 1 : -1;
+    if((steers || pedal >= 0) && test_driver::Pad(stick, go, slow)) return steers ? std::clamp(stick / 32000.0, -1.0, 1.0) : 1 - 2 * (pedal ? slow : go) / 255.0;
+    return inputs[device].axes[axis].At(GetTickCount64());
+}
+
 GUID InstanceOf(unsigned device) { return {0x47524431, 0x5652, 0x5445, {0x53, 0x54, 0x57, 0x48, 0x45, 0x45, 0x4c, BYTE(device)}}; }
 GUID ProductOf(unsigned device) { return {0x7E570000u + 0x0EB7 + device, 0, 0, {0, 0, 'P', 'I', 'D', 'V', 'I', 'D'}}; }
 
@@ -190,15 +200,7 @@ struct Device final : IDirectInputDevice8A {
         for(unsigned i = 0; i < kAxes; ++i) { low[i] = 0; high[i] = 65535; }
     }
     bool Forces() const { return index == 0; }
-    LONG Value(unsigned axis) const {
-        double at = inputs[index].axes[axis].At(GetTickCount64());
-        SHORT stick;
-        BYTE go, slow;
-        const bool steers = index == 0 && axis == 0;
-        const int pedal = count > 1 ? (index == 1 && axis < 2 ? int(axis) : -1) : axis == 1 || axis == 2 ? int(axis) - 1 : -1;
-        if((steers || pedal >= 0) && test_driver::Pad(stick, go, slow)) at = steers ? std::clamp(stick / 32000.0, -1.0, 1.0) : 1 - 2 * (pedal ? slow : go) / 255.0;
-        return low[axis] + LONG((at + 1) / 2 * (double(high[axis]) - low[axis]) + 0.5);
-    }
+    LONG Value(unsigned axis) const { return low[axis] + LONG((Stands(index, axis) + 1) / 2 * (double(high[axis]) - low[axis]) + 0.5); }
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** out) override {
         if(!out) return E_POINTER;
@@ -503,9 +505,13 @@ MMRESULT WINAPI HookJoyPosition(UINT id, JOYINFOEX* info) {
     if(!info) return JOYERR_PARMS;
     std::lock_guard guard(lock);
     ReadScript();
+    const unsigned device = id - kFirstJoystick;
+    DWORD* const places[] = {&info->dwXpos, &info->dwYpos, &info->dwZpos, &info->dwUpos, &info->dwVpos, &info->dwRpos}; // x y z rx ry rz
+    for(unsigned i = 0; i < _countof(places); ++i) *places[i] = DWORD((Stands(device, i) + 1) * 32767.5);
+    info->dwPOV = inputs[device].pad < 0 ? DWORD(JOY_POVCENTERED) : DWORD(inputs[device].pad);
     info->dwButtons = 0;
     for(unsigned i = 0; i < kButtons; ++i)
-        if(inputs[id - kFirstJoystick].buttons[i]) info->dwButtons |= 1u << i;
+        if(inputs[device].buttons[i]) info->dwButtons |= 1u << i;
     return JOYERR_NOERROR;
 }
 

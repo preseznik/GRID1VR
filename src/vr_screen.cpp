@@ -6,6 +6,7 @@
 #include "panel_picture.h"
 #include "race_pause.h"
 #include "race_task.h"
+#include "stay_awake.h"
 #include "stereo.h"
 #include "perf_display.h"
 #include "diagnostics.h"
@@ -136,8 +137,12 @@ struct State {
     bool seatLoaded{}, seatDirty{};
     float seatSaved[3]{}; // cm, as in seats.txt
     char seatCar[16]{}; // the car the seat belongs to ("" before the first race: the universal seat)
+    // Whether somebody wears the headset: the session's state, and what the runtime says of it by itself.
+    XrSessionState state{XR_SESSION_STATE_UNKNOWN};
+    bool tellsWorn{}, worn{true};
     // The settings panel's and the frame rate display's quads, painted on the CPU.
     CpuQuad panel{panel::kWidth, panel::kHeight, "settings panel"};
+    CpuQuad sign{panel::kSignWidth, panel::kSignHeight, "waiting race's sign"};
     CpuQuad perf{perf::kWidth, perf::kHeight, "frame rate display"};
     XrPosef panelPose{{0, 0, 0, 1}, {0, 0, 0}};
     bool perfShown{}, perfKeyHeld{};
@@ -246,13 +251,15 @@ bool metaRuntime = false; // the OpenXR runtime is Meta's (runtime name "Oculus"
 bool PrepareViews();
 
 bool PrepareXr() {
-    const char* extensions[2] = {XR_KHR_D3D11_ENABLE_EXTENSION_NAME};
+    const char* extensions[3] = {XR_KHR_D3D11_ENABLE_EXTENSION_NAME};
     uint32_t extensionCount = 1, available = 0;
     if(XR_SUCCEEDED(xrEnumerateInstanceExtensionProperties(nullptr, 0, &available, nullptr)) && available) {
         std::vector<XrExtensionProperties> properties(available, {XR_TYPE_EXTENSION_PROPERTIES});
         if(XR_SUCCEEDED(xrEnumerateInstanceExtensionProperties(nullptr, available, &available, properties.data())))
-            for(const auto& p : properties)
-                if(strcmp(p.extensionName, XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME) == 0) s.cylinder = true;
+            for(const auto& p : properties) {
+                s.cylinder |= strcmp(p.extensionName, XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME) == 0;
+                s.tellsWorn |= GetConfig().headsetPause && strcmp(p.extensionName, XR_EXT_USER_PRESENCE_EXTENSION_NAME) == 0;
+            }
     }
     uint32_t layerCount = 0;
     if(XR_SUCCEEDED(xrEnumerateApiLayerProperties(0, &layerCount, nullptr)) && layerCount) {
@@ -261,14 +268,23 @@ bool PrepareXr() {
             for(const auto& layer : layers) Log("XR API layer available: %s (%s)", layer.layerName, layer.description);
     }
     if(s.cylinder) extensions[extensionCount++] = XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME;
-    Log("XR: curved menu screen %s", s.cylinder ? "available" : "not offered by the runtime (flat only)");
+    if(s.tellsWorn) extensions[extensionCount++] = XR_EXT_USER_PRESENCE_EXTENSION_NAME;
+    Log("XR: curved menu screen %s; whether the headset is worn %s", s.cylinder ? "available" : "not offered by the runtime (flat only)",
+        s.tellsWorn ? "is told" : "shows in the session's state");
     XrInstanceCreateInfo create{XR_TYPE_INSTANCE_CREATE_INFO};
     strcpy_s(create.applicationInfo.applicationName, "GRID1VR");
     strcpy_s(create.applicationInfo.engineName, "Neon");
     create.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 0);
     create.enabledExtensionCount = extensionCount;
     create.enabledExtensionNames = extensions;
-    if(!Check(xrCreateInstance(&create, &s.instance), "create instance")) return false;
+    XrResult made = xrCreateInstance(&create, &s.instance);
+    if(XR_FAILED(made) && s.tellsWorn) { // VR does not fail for that
+        Log("XR: no instance with %s (%d); once more without", XR_EXT_USER_PRESENCE_EXTENSION_NAME, made);
+        s.tellsWorn = false;
+        create.enabledExtensionCount = --extensionCount;
+        made = xrCreateInstance(&create, &s.instance);
+    }
+    if(!Check(made, "create instance")) return false;
     XrInstanceProperties properties{XR_TYPE_INSTANCE_PROPERTIES};
     if(XR_SUCCEEDED(xrGetInstanceProperties(s.instance, &properties))) {
         metaRuntime = _strnicmp(properties.runtimeName, "Oculus", 6) == 0;
@@ -677,12 +693,20 @@ void Ended() {
     s.exiting = true;
 }
 
+// A headset without a sensor for it may be taken for an empty one while the head is still.
+bool SensesWorn() {
+    XrSystemUserPresencePropertiesEXT presence{XR_TYPE_SYSTEM_USER_PRESENCE_PROPERTIES_EXT};
+    XrSystemProperties system{XR_TYPE_SYSTEM_PROPERTIES, &presence};
+    return XR_SUCCEEDED(xrGetSystemProperties(s.instance, s.system, &system)) && presence.supportsUserPresence;
+}
+
 void PollEvents() {
     XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};
     for(unsigned i = 0; i < 64 && xrPollEvent(s.instance, &event) == XR_SUCCESS; ++i) {
         if(event.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
             const auto& changed = *reinterpret_cast<const XrEventDataSessionStateChanged*>(&event);
             Log("XR session state %d", changed.state);
+            s.state = changed.state;
             if(changed.state == XR_SESSION_STATE_READY && !s.running && !stopRequested) {
                 XrSessionBeginInfo begin{XR_TYPE_SESSION_BEGIN_INFO};
                 begin.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
@@ -703,9 +727,31 @@ void PollEvents() {
                 s.spaceChanges = true;
                 s.spaceChangeTime = change.changeTime;
             }
+        } else if(event.type == XR_TYPE_EVENT_DATA_USER_PRESENCE_CHANGED_EXT) {
+            static const bool senses = SensesWorn();
+            const bool worn = reinterpret_cast<const XrEventDataUserPresenceChangedEXT*>(&event)->isUserPresent != XR_FALSE;
+            Log("XR: the headset is %s%s", worn ? "worn" : "not worn", senses ? "" : " (it has no sensor for that: this does not count)");
+            s.worn = worn || !senses;
         }
         event = {XR_TYPE_EVENT_DATA_BUFFER};
     }
+}
+
+// Somebody wears the headset and sees GRID in it. SteamVR says whether it is worn, and Meta's software ends the session
+// while it is not; there a game that is visible without the focus has a dashboard before it, and the race goes on behind
+// that. Virtual Desktop takes the focus from a game whose headset is not worn.
+bool Seen() {
+    if(!s.running || !s.shouldRender || !s.worn) return false;
+    return s.state == XR_SESSION_STATE_FOCUSED || s.state == XR_SESSION_STATE_VISIBLE && (s.tellsWorn || metaRuntime);
+}
+
+// For a race that waits until somebody looks again (race_pause.cpp). Once VR has ended by itself nobody will. After Stop VR
+// the player sits at the monitor: what waits then waits for them there, and nothing else does.
+void LookAtHeadset() {
+    static headset_worn::Watch watch;
+    const bool over = s.failed || s.exiting;
+    if(GetConfig().headsetPause && !stopRequested) watch.Look(!over && Seen(), GetTickCount64());
+    race_pause::Headset(watch.Is(), watch.Left(), over || stopRequested);
 }
 
 // Puts the screen ahead of the head's current pose (GRID1VR_SCREEN_CM), level and facing it.
@@ -954,6 +1000,16 @@ bool PanelLayer(XrCompositionLayerQuad& quad) {
     return true;
 }
 
+// The sign of a race that waits for the headset, before your eyes wherever you look.
+bool SignLayer(XrCompositionLayerQuad& quad) {
+    const panel::Sign sign = race_pause::Sign();
+    if(!sign || !QuadLayer(s.sign, sign.Version(), [&](BYTE* pixels) { return panel::Paint(sign, pixels); }, quad)) return false;
+    quad.space = s.view;
+    quad.pose = {{0, 0, 0, 1}, {0, -0.1f, -1}};
+    quad.size = {0.5f, 0.5f * panel::kSignHeight / panel::kSignWidth};
+    return true;
+}
+
 double Ms(LARGE_INTEGER from, LARGE_INTEGER to) {
     LARGE_INTEGER frequency;
     QueryPerformanceFrequency(&frequency);
@@ -1102,7 +1158,8 @@ void EndFrame(IDirect3DDevice9* device) {
     XrCompositionLayerQuad hudQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
     XrCompositionLayerQuad panelQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
     XrCompositionLayerQuad perfQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-    const XrCompositionLayerBaseHeader* layers[4]{};
+    XrCompositionLayerQuad signQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+    const XrCompositionLayerBaseHeader* layers[5]{};
     uint32_t layerCount = 0;
     if(stereo && !s.repeated) {
         s.drawn[0] = s.views[0];
@@ -1203,6 +1260,7 @@ void EndFrame(IDirect3DDevice9* device) {
     }
     if(layerCount && PanelLayer(panelQuad)) layers[layerCount++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&panelQuad);
     if(layerCount && PerfLayer(perfQuad)) layers[layerCount++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&perfQuad);
+    if(layerCount && SignLayer(signQuad)) layers[layerCount++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&signQuad);
     if(s.lastWait.QuadPart) { // the game's and the mod's work this frame, up to its submission
         LARGE_INTEGER now;
         QueryPerformanceCounter(&now);
@@ -1412,7 +1470,9 @@ void OnPresent(IDirect3DDevice9* device) noexcept {
         panel::Leave();
         race_pause::Panel(false);
     }
+    if(s.failed || s.exiting) stay_awake::Begin();
     if(!s.prepared) return;
+    LookAtHeadset();
     if(s.failed || s.exiting) {
         // Failed: the headset does not wait for pictures that will not come. Stop VR, or the headset's software is
         // closing: GRID goes on flat; SteamVR ends a program that holds on to the headset for some seconds more.
@@ -1501,7 +1561,7 @@ void Shutdown() noexcept {
         if(plane->swapchain) xrDestroySwapchain(plane->swapchain);
         plane->swapchain = XR_NULL_HANDLE;
     }
-    for(CpuQuad* q : {&s.panel, &s.perf}) {
+    for(CpuQuad* q : {&s.panel, &s.perf, &s.sign}) {
         if(q->swapchain) xrDestroySwapchain(q->swapchain);
         q->swapchain = XR_NULL_HANDLE;
     }

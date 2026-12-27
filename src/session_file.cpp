@@ -16,7 +16,7 @@ bool fromFile = false;
 
 bool Allowed(const wchar_t* name) {
 #ifdef GRID1VR_TEST_HOOKS
-    if(wcscmp(name, L"XRSIM_DIR") == 0) return true; // the simulated headset's folder
+    if(wcsncmp(name, L"XRSIM_", 6) == 0) return true; // the simulated headset: its folder, and what it can do
 #endif
     return wcsncmp(name, L"GRID1VR_", 8) == 0 || wcscmp(name, L"XR_RUNTIME_JSON") == 0 ||
            wcsncmp(name, L"DISABLE_", 8) == 0; // OpenXR API layers the player turned off for GRID

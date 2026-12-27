@@ -22,6 +22,8 @@ GRID from Steam is tested, and a player races in VR with a copy that is not from
 3. Open GRID 1 VR and click **Launch VR**.
 4. Choose a race as you always do. In the car, look straight ahead and press **Ctrl+Delete** to centre the view.
 
+If you take the headset off during a race, the race waits for you.
+
 Quit GRID as usual. The launcher then puts the original files back.
 
 ## More in the launcher
@@ -52,7 +54,7 @@ You can change them on the **Controls** page.
 | --- | --- |
 | GRID is only on the monitor | Connect the headset, then launch again. If that does not help, choose your headset's software on the **System** page. |
 | It stutters | On the **Graphics** page, lower the resolution first, then the antialiasing. |
-| VR stops during a race | The PC lost the headset. Quit GRID and launch again. |
+| VR stops during a race | The PC lost the headset, and the race waits. Press Esc to go on without VR, or quit GRID and launch again. |
 | GRID closes by itself | Close Cheat Engine and similar tools. GRID quits when it finds one. |
 | Another mod is in the way | Move its `d3d9.dll` out of GRID's folder while you play in VR. |
 | The PC crashed while you played | Click **Restore original files**, or just launch again. |

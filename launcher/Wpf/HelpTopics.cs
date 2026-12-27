@@ -38,9 +38,9 @@ internal static class HelpTopics
 
             **In the headset** lists your keys.
 
-            **While GRID runs** is for every start from here, in VR and on the monitor.
+            **While GRID runs** is for every start from here, in VR and on the monitor. With **Pause when you take the headset off** a race in VR waits for you, and goes on three seconds after you have the headset on again. To drive on without it, press your pause button, **Esc** on the keyboard. A race against people online does not wait.
 
-            **On the monitor** is for playing without a headset. Launch on the monitor starts GRID on the monitor, and what you choose here is written into GRID's own settings first.
+            **On the monitor** is for playing without a headset. Launch on the monitor starts GRID on the monitor, and what you choose here is written into GRID's own settings first. As long as you drive, with a wheel or a controller too, Windows does not turn the monitor off.
 
             **3D photos** are taken with {Shot(s)} while the race is in 3D. Each has both eyes side by side.
             """),
@@ -136,7 +136,7 @@ internal static class HelpTopics
             The launcher says why. Most often the headset was not connected, or its software was not running. Then try another headset software under System. VR also needs GRID 1.30: the Drive page says what yours is.
 
             ## VR ends in the middle of a race
-            If the headset's software closes or loses the headset, GRID goes on on the monitor. Quit it and launch again for VR.
+            If the headset's software closes or loses the headset, the race waits. Press your pause button, **Esc** on the keyboard, to go on without VR. To get VR back, quit GRID and launch again.
 
             ## The picture is off to one side
             Look straight ahead and press {Recentre(s)}.

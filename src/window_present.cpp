@@ -2,6 +2,7 @@
 #include "common.h"
 #include "d3d9_queue.h"
 #include "game_window.h"
+#include "race_pause.h"
 #include "vr_screen.h"
 #include "window_fit.h"
 #include <d3d9on12.h>
@@ -11,6 +12,7 @@
 #include <wrl/client.h>
 #include <wrl/wrappers/corewrappers.h>
 #include <algorithm>
+#include <vector>
 
 namespace grid1vr::window_present {
 namespace {
@@ -46,6 +48,8 @@ struct Output {
     ComPtr<IDirect3DTexture9> image;
     ComPtr<IDirect3DTexture9> plain;   // GRID's own picture without antialiasing, while the headset shows none
     ULONGLONG plainAt{};
+    ComPtr<IDirect3DTexture9> sign;    // that of a race that waits for the headset
+    unsigned signVersion{~0u};
     ComPtr<IDirect3DSurface9> surface;
     ComPtr<IDirect3DPixelShader9> whole, over;
     ComPtr<IDirect3DStateBlock9> state;
@@ -176,8 +180,29 @@ struct Output {
         return SUCCEEDED(hr) ? plain.Get() : nullptr;
     }
 
+    // In the middle, as wide as half the window. After VR the image has another shape than the window it is stretched to.
+    void PutSign(IDirect3DDevice9* device, const panel::Sign& says) {
+        if(!sign) Check(device->CreateTexture(panel::kSignWidth, panel::kSignHeight, 1, D3DUSAGE_DYNAMIC, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &sign, nullptr), "sign");
+        if(signVersion != says.Version()) {
+            constexpr size_t kRow = panel::kSignWidth * 4;
+            std::vector<BYTE> pixels(kRow * panel::kSignHeight);
+            panel::Paint(says, pixels.data());
+            D3DLOCKED_RECT to{};
+            Check(sign->LockRect(0, &to, nullptr, D3DLOCK_DISCARD), "lock sign");
+            for(UINT y = 0; y < panel::kSignHeight; ++y) memcpy(static_cast<BYTE*>(to.pBits) + y * to.Pitch, pixels.data() + y * kRow, kRow);
+            sign->UnlockRect(0);
+            signVersion = says.Version();
+        }
+        const SIZE inside = Inside();
+        if(!inside.cx || !inside.cy) return;
+        const double across = (std::min)((std::max)(inside.cx * 0.5, 480.0), inside.cx * 0.9), down = across * panel::kSignHeight / panel::kSignWidth;
+        const LONG w = LONG(across * outWidth / inside.cx), h = LONG(down * outHeight / inside.cy);
+        const LONG x = (LONG(outWidth) - w) / 2, y = (LONG(outHeight) - h) / 2;
+        Put(device, sign.Get(), {{0, 0, LONG(panel::kSignWidth), LONG(panel::kSignHeight)}, {x, y, x + w, y + h}}, true);
+    }
+
     // The window's picture of this frame, from what VR shows (or `own`). GRID's device is left as it was.
-    void Compose(IDirect3DDevice9* device, const vr::Shown& shown, bool own) {
+    void Compose(IDirect3DDevice9* device, const vr::Shown& shown, bool own, const panel::Sign& says) {
         ComPtr<IDirect3DSurface9> target, depth;
         D3DVIEWPORT9 view{};
         Check(device->GetRenderTarget(0, &target), "get target");
@@ -221,7 +246,9 @@ struct Output {
             D3DSURFACE_DESC size{};
             if(shown.eyes[0]) shown.eyes[0]->GetLevelDesc(0, &size);
             else shown.screen->GetLevelDesc(0, &size);
-            if(!shown.eyes[0]) Put(device, shown.screen, window_fit::Whole(size.Width, size.Height, shown.shape, all));
+            // After VR stretched, as without the sign. In the frame in which VR ends the headset's last picture is still there.
+            if(own && !vr::Live()) Put(device, shown.screen, {{0, 0, LONG(size.Width), LONG(size.Height)}, all});
+            else if(!shown.eyes[0]) Put(device, shown.screen, window_fit::Whole(size.Width, size.Height, shown.shape, all));
             else if(mode == 2) {
                 const LONG middle = all.right / 2;
                 Put(device, shown.eyes[0], window_fit::Fill(size.Width, size.Height, {0, 0, middle, all.bottom}, shown.level));
@@ -231,6 +258,7 @@ struct Output {
                 if(shown.hud && SUCCEEDED(shown.hud->GetLevelDesc(0, &size)))
                     Put(device, shown.hud, window_fit::Whole(size.Width, size.Height, shown.shape, all), true);
             }
+            if(says) PutSign(device, says);
             open = false;
             Check(device->EndScene(), "end");
             static unsigned told = 0;
@@ -260,15 +288,16 @@ struct Output {
         Check(back->GetDesc(&d), "back buffer");
         // The headset shows nothing before it is put on, and once it is taken off. GRID goes on all the same.
         vr::Shown shown = vr::ShownNow();
-        const bool own = !shown && vr::Live();
+        const panel::Sign says = race_pause::Sign();
+        const bool own = !shown && (vr::Live() || says);
         const SIZE inside = Inside();
         if((shown || own) && !inside.cx) { // minimised
             if(!vr::Paces()) Sleep(10); // nothing else holds GRID back then
             return;
         }
-        if(!swap) Start(device, d, shown || own ? inside : SIZE{});
+        if(!swap) Start(device, d, vr::Live() ? inside : SIZE{});
         if(d.Width != width || d.Height != height) Check(E_UNEXPECTED, "back buffer size changed");
-        const bool nothing = shown.eyes[0] && GetConfig().mirror > 2;
+        const bool nothing = shown.eyes[0] && GetConfig().mirror > 2 && !says;
         if(nothing && dark) return;
         if(own) {
             if(!(shown.screen = Own(device, back.Get(), d))) return;
@@ -282,7 +311,7 @@ struct Output {
             WaitForSingleObject(room.Get(), 100);
             if(!drawn) Check(fence->SetEventOnCompletion(next.done, nullptr), "reuse buffer");
         }
-        if(shown) Compose(device, shown, own);
+        if(shown) Compose(device, shown, own, says);
         else Check(device->StretchRect(back.Get(), nullptr, surface.Get(), nullptr, D3DTEXF_NONE), "resolve");
         Check(next.commands->Reset(), "reset allocator");
         Check(list->Reset(next.commands.Get(), nullptr), "reset commands");

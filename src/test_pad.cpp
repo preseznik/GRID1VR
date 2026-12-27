@@ -4,6 +4,7 @@
 #include "head_sound.h"
 #include "input_filter.h"
 #include "memory_watch.h"
+#include "race_pause.h"
 #include "race_task.h"
 #include "stereo.h"
 #include <MinHook.h>
@@ -101,6 +102,7 @@ constexpr struct {
     {"sound", [](Config& c, int v) { c.headSound = v != 0; }},
     {"voices", [](Config&, int v) { head_sound::TellVoices(v); }}, // the sounds with a place, into the log with that number
     {"all_right", [](Config&, int v) { head_sound::AllRight(v != 0); }}, // every sound with a place comes from the right
+    {"race_sound", [](Config&, int v) { race_pause::TestSound(v != 0); }}, // 1: a race that stands still is heard
     {"rumble", [](Config& c, int v) { c.rumble = unsigned(v); }},
     {"level", [](Config& c, int v) { c.levelHorizon = v != 0; }},
     {"follow", [](Config& c, int v) { c.screenFollow = v != 0; }},

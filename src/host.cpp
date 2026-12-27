@@ -66,6 +66,7 @@ Config LoadConfig() {
     c.stereoReplays = EnvNumber(L"GRID1VR_STEREO_REPLAYS", 1) != 0;
     c.steadyCockpit = EnvNumber(L"GRID1VR_STEADY_COCKPIT", 1) != 0;
     c.cockpitStart = EnvNumber(L"GRID1VR_COCKPIT_START", 1) != 0;
+    c.headsetPause = EnvNumber(L"GRID1VR_HEADSET_PAUSE", 1) != 0;
     c.carLod = (std::min)(EnvNumber(L"GRID1VR_CAR_LOD", 1), 1u);
     c.cullHead = EnvNumber(L"GRID1VR_CULL_HEAD", 1) != 0;
     c.particles = EnvNumber(L"GRID1VR_PARTICLES", 1) != 0;

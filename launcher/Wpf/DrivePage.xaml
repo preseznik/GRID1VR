@@ -40,7 +40,8 @@
     </StackPanel></g:Section>
     <g:Section x:Name="RunSection" Header="While GRID runs"><StackPanel>
       <g:Option x:Name="SkipIntro" Content="Skip the intro film" Note="GRID opens on its title screen sooner. The films before the events still play."/>
-      <g:Option x:Name="BackgroundPlay" Content="Keep going behind other windows" Note="A VR dashboard, a chat or this launcher in front does not stop the race, the sound or your wheel. The keyboard drives GRID only while it is in front. In fullscreen on the monitor GRID still pauses." Margin="0"/>
+      <g:Option x:Name="BackgroundPlay" Content="Keep going behind other windows" Note="A VR dashboard, a chat or this launcher in front does not stop the race, the sound or your wheel. The keyboard drives GRID only while it is in front. In fullscreen on the monitor GRID still pauses."/>
+      <g:Option x:Name="HeadsetPause" Content="Pause when you take the headset off" Note="The race waits, and goes on three seconds after you have the headset on again. A race against people online goes on without you." Margin="0"/>
     </StackPanel></g:Section>
     <g:Section x:Name="MonitorSection" Header="On the monitor" Closed="True"><StackPanel>
       <TextBlock Style="{DynamicResource Hint}" Margin="0,0,0,16" Text="For Launch on the monitor. What you choose here is written into GRID's own settings and stays there. A VR session has its own under Graphics and puts these back."/>

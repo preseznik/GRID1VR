@@ -165,23 +165,63 @@ void ScreenPicture(Painter& p, float curve) {
     for(int i = 0; i < 3; ++i) p.g.FillRectangle(i ? static_cast<Brush*>(&ink) : &accent, 262.f, 364 + i * 30 + sag * 0.6f, i ? 118.f : 150.f, 11.f);
 }
 
-} // namespace
-
-bool Paint(const Picture& picture, BYTE* pixels) noexcept {
+bool Ready() {
     static bool ready = false;
     static ULONG_PTR token = 0;
-    if(!ready) {
-        GdiplusStartupInput startup;
-        if(GdiplusStartup(&token, &startup, nullptr) != Ok) return false;
-        ready = true;
-    }
-    Bitmap bitmap(INT(kWidth), INT(kHeight), INT(kWidth * 4), PixelFormat32bppPARGB, pixels);
-    if(bitmap.GetLastStatus() != Ok) return false;
-    Graphics g(&bitmap);
+    GdiplusStartupInput startup;
+    if(!ready) ready = GdiplusStartup(&token, &startup, nullptr) == Ok;
+    return ready;
+}
+
+void Clear(Graphics& g) {
     g.SetSmoothingMode(SmoothingModeAntiAlias);
     g.SetTextRenderingHint(TextRenderingHintAntiAlias);
     g.SetPixelOffsetMode(PixelOffsetModeHalf);
     g.Clear(Color(0, 0, 0, 0));
+}
+
+} // namespace
+
+bool Paint(const Sign& sign, BYTE* pixels) noexcept {
+    if(!Ready()) return false;
+    Bitmap bitmap(INT(kSignWidth), INT(kSignHeight), INT(kSignWidth * 4), PixelFormat32bppPARGB, pixels);
+    if(bitmap.GetLastStatus() != Ok) return false;
+    Graphics g(&bitmap);
+    Clear(g);
+    Painter p{g};
+    p.Box(4, 4, kSignWidth - 8.0f, kSignHeight - 8.0f, 44, kSurface, kLine, 3);
+    // The two bars of a pause, or the seconds that are left of it.
+    const float x = 128, y = kSignHeight / 2.0f, r = 68;
+    SolidBrush dial(kDial), accent(kAccent);
+    Pen ring(kEdge, 5);
+    g.FillEllipse(&dial, x - r, y - r, r * 2, r * 2);
+    g.DrawEllipse(&ring, x - r, y - r, r * 2, r * 2);
+    const bool counts = sign.says == Sign::Says::GoesOn;
+    wchar_t line[64];
+    if(counts) {
+        swprintf_s(line, L"%u", sign.seconds);
+        p.Text(line, x, y, 84, kAccent, 0, true);
+    } else
+        for(const float at : {x - 26, x + 8}) g.FillRectangle(&accent, at, y - 30, 18.0f, 60.0f);
+    constexpr float kFrom = 228, kRoom = kSignWidth - kFrom - 40;
+    p.Text(L"Race paused", kFrom, counts ? 98.0f : 72.0f, 54, kInk, -1, true, kRoom);
+    if(counts) {
+        swprintf_s(line, sign.seconds == 1 ? L"It goes on in %u second" : L"It goes on in %u seconds", sign.seconds);
+        p.Text(line, kFrom, 162, 34, kMuted, -1, false, kRoom);
+    } else {
+        const bool over = sign.says == Sign::Says::VrOver;
+        p.Text(over ? L"VR has ended." : L"Put the headset on and it goes on.", kFrom, 136, 34, kInk, -1, false, kRoom);
+        p.Text(over ? L"To go on here, press your pause button (Esc)." : L"To go on without it, press your pause button (Esc).", kFrom, 188, 30, kMuted, -1, false, kRoom);
+    }
+    return g.GetLastStatus() == Ok;
+}
+
+bool Paint(const Picture& picture, BYTE* pixels) noexcept {
+    if(!Ready()) return false;
+    Bitmap bitmap(INT(kWidth), INT(kHeight), INT(kWidth * 4), PixelFormat32bppPARGB, pixels);
+    if(bitmap.GetLastStatus() != Ok) return false;
+    Graphics g(&bitmap);
+    Clear(g);
     Painter p{g};
     const Values& v = picture.values;
     const Page page = picture.page;
