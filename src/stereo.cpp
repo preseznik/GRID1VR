@@ -3,15 +3,18 @@
 #include "exposure.h"
 #include "eye_motion.h"
 #include "eye_shaders.h"
+#include "front_end.h"
 #include "head_sound.h"
 #include "hud_blend.h"
 #include "matrix.h"
+#include "menu_place.h"
 #include "name_tags.h"
 #include "perf_display.h"
 #include "race_camera.h"
 #include "race_pause.h"
 #include "replay_place.h"
 #include "scene.h"
+#include "settings_panel.h"
 #include "steady_cockpit.h"
 #include "table_hook.h"
 #include "track_road.h"
@@ -140,14 +143,16 @@ double Milliseconds(const LARGE_INTEGER& from) {
 // ---- which camera the race shows ----
 // InCar: in the car or on it (cockpit, dashboard, bonnet, bumper): GRID says that it shows such a view of the
 // player's car, and its camera is there, not still on its way: inside the car's box, grown by kCarMargin.
-// The menus' garage has the same car and view with a camera of its own, and is not a race.
+// The menus' garage has the same car and view with a camera of its own, and is not a race (front_end.h).
 // Outside: any other camera of a race, chase cameras and flybys: on the flat screen, unless GRID1VR_STEREO_OUTSIDE=1.
 // The others are a replay's, unless GRID1VR_STEREO_REPLAYS=0: beside the track, on a car, and flying after one.
-enum class View { None, InCar, Outside, Beside, Riding, Following };
+// Garage: the menus, with GRID1VR_STEREO_MENUS=1.
+enum class View { None, InCar, Outside, Beside, Riding, Following, Garage };
 View shownView = View::None; // as the last picture was
 bool seated = false;         // in it you sat in your own car: while you drive, and in a replay with such a view of that car
 bool PerEye(View view) {
     const Config& config = GetConfig();
+    if(view == View::Garage) return config.stereoMenus;
     return view == View::InCar || (view == View::Outside && config.stereoOutside) || (view >= View::Beside && config.stereoReplays);
 }
 
@@ -165,12 +170,15 @@ struct Prepared {
     detail::WideView wide{};  // that view
     bool fit = false;         // the shadow maps are still to be fitted
     BYTE *view{}, *node{};
+    bool drawn = false;       // it has been, and GRID prepares no other: a film is over it
     float game[16]{}, gameFov = 0; // GRID's camera in this frame, and its field of view
     scene::Pose* poses{};     // that, kept in the view, twice the same
     bool changed = false;     // they are not as it had them
     bool placed = false;      // you are not where that is, but at
     float place[16]{};        // this place,
     bool cut = false;         // which is another than in the frame before
+    float light = 1;          // how much of its light this picture has
+    HudPlace menus{};         // where the menus' flat parts hang there
     BYTE* shadows{};
     float casterDetail = 0, casterDetailPut = 0; // GRID's, and the one in its place
     bool newRace = false;    // a race has begun that has not been shown in 3D yet
@@ -221,6 +229,8 @@ void NoteRestart() {
 constexpr float kCarMargin = 0.75f, kCarMarginToLeave = 1.5f;
 
 #ifdef GRID1VR_TEST_HOOKS
+std::atomic<float> testEyes{menu_place::kEyes};
+std::atomic<bool> testSoft{false}; // the menus' garage with the soft picture GRID lays over it
 std::atomic<int> testPlace{0};
 
 // The place of that number in the track's list: "x y z heading name" in each line. True as you come there.
@@ -252,7 +262,12 @@ bool ToTestPlace(float (&at)[3], float& heading) {
 
 View Classify() {
     const race_camera::Shown& shown = prepared.shown;
-    if(shown.none || !matrix::Finite(prepared.game)) return View::None;
+    if(!matrix::Finite(prepared.game)) return View::None;
+    // While the settings panel is open they are on the flat screen: that is what it sets there. And GRID's tours, as its films are. While
+    // nobody wears the headset, the monitor shows them as GRID does, not what it sees from the desk.
+    if(GetConfig().stereoMenus)
+        if(const front_end::Shown menus = front_end::Now(); menus.garage) return panel::IsOpen() || menus.tour || !vr::Worn() ? View::None : View::Garage;
+    if(shown.none) return View::None;
 #ifdef GRID1VR_TEST_HOOKS
     if(testPlace && shown.replay) return View::Beside;
 #endif
@@ -294,9 +309,9 @@ std::atomic<float> kPlaceCut{0.4f};
 #else
 constexpr float kPlaceCut = 0.4f; // metres
 #endif
-constexpr float kFlightCut = 0.1f;
+constexpr float kFlightCut = 0.1f; // and in the menus' garage, where you may bend over to the letters
 float PlaceNear(float nearPlane, float farPlane) {
-    if(prepared.sees == View::Following) return (std::min)(nearPlane, scene::NearFor(kFlightCut, farPlane));
+    if(prepared.sees == View::Following || prepared.sees == View::Garage) return (std::min)(nearPlane, scene::NearFor(kFlightCut, farPlane));
     return prepared.placed ? (std::min)(nearPlane, scene::NearFor(kPlaceCut, farPlane)) : nearPlane;
 }
 
@@ -364,6 +379,55 @@ void NoteTurns(const char* name, bool cut, float game, float yours, const float 
 }
 #endif
 
+// In the menus' garage you go from page to page, or their letters come to you (menu_place.h). Its flat parts, what the keys do and its
+// questions, hang in front of them, as large as they are on GRID's own picture of the page.
+void PlaceInGarage(bool entered, float seconds) {
+    static menu_place::Visit visit;
+#ifdef GRID1VR_TEST_HOOKS
+    if(visit.eyes != testEyes) entered = true;
+    visit.eyes = testEyes;
+#endif
+    menu_place::Page is(prepared.game);
+    is.sees = std::tan(prepared.gameFov / 2);
+    menu_place::Camera does = menu_place::Camera::Flies;
+    if(front_end::PageCamera its; front_end::Page(its)) { // where that is going, or, but for its swaying, is
+        menu_place::Page page(its.at, its.to);
+        if(its.flights || page.Near(is)) {
+            if(front_end::OnFloor(its, visit.at)) page = menu_place::Page(its.at, its.to);
+            const float sees = is.sees * its.lens;
+            is = page;
+            is.sees = sees;
+            does = front_end::Steered() ? menu_place::Camera::Steered : menu_place::Camera::Page;
+        }
+    }
+    visit.Next(is, entered ? 0 : seconds, does);
+    replay_place::Stand(visit.at, visit.heading, prepared.place);
+    prepared.placed = true;
+    prepared.cut = visit.cut;
+    prepared.light = visit.light;
+    const menu_place::Letters& letters = visit.letters;
+    float carry[16];
+    letters.Carry(visit.at, visit.heading, carry);
+    front_end::Carry(carry);
+    constexpr float kLeast = 0.6f, kMost = 1.4f; // metres: how near the flat parts come, and no farther away than that
+    const float up = letters.Shown(), away = std::clamp(0.84f * letters.away, kLeast, kMost);
+    prepared.menus = {{0, away * std::sin(up), -away * std::cos(up)}, away * letters.sees, false, up};
+#ifdef GRID1VR_TEST_HOOKS
+    static menu_place::Page told = is; // where the letters were going when that was last said
+    static unsigned came = 0;
+    if(does == menu_place::Camera::Page && !visit.cut && !(is.Near(told) && std::fabs(is.at[1] - told.at[1]) < 0.25f) && came++ < 400)
+        Log("menus: a page comes to you from %.2f, %.2f up, %.2f, heading %.0f, looking %.0f up at %.2f m, seeing %.1f: %.2f m and %.0f degrees from yours", is.at[0], is.at[1], is.at[2], is.heading / replay_place::kDegree,
+            is.up / replay_place::kDegree, is.away, 2 * std::atan(is.sees) / replay_place::kDegree, std::hypot(is.at[0] - visit.at[0], is.at[2] - visit.at[2]), std::remainder(is.heading - visit.heading, replay_place::kTurn) / replay_place::kDegree);
+    if(visit.cut || does == menu_place::Camera::Page) told = is;
+#endif
+    if(!visit.cut) return;
+    static unsigned lines = 0;
+    if(lines++ < 200)
+        Log("menus: you are at %.2f, %.2f up, %.2f and face %.0f degrees; the page's camera is %.2f up, looks %.0f degrees up and sees %.1f%s", visit.at[0], visit.at[1], visit.at[2],
+            visit.heading / replay_place::kDegree, is.at[1], is.up / replay_place::kDegree, 2 * std::atan(is.sees) / replay_place::kDegree,
+            does == menu_place::Camera::Page ? "" : does == menu_place::Camera::Steered ? ", as you go around a car" : ", as it flies there");
+}
+
 // How high the road is under a car.
 float RoadUnder(const scene::Car& car) { return car.world[13] + std::clamp(car.boxMin[1], -1.5f, 0.0f) * car.world[5]; }
 
@@ -410,8 +474,13 @@ void Place() {
     static float heading = 0, stood[3]{};
     static LARGE_INTEGER before{};
     prepared.placed = prepared.cut = false;
-    const float passed = (std::min)(float(Milliseconds(before) / 1000), 0.1f);
+    prepared.light = 1;
+    const float since = float(Milliseconds(before) / 1000), passed = (std::min)(since, 0.1f);
     QueryPerformanceCounter(&before);
+    static bool inGarage = false;
+    const bool entered = !inGarage;
+    inGarage = prepared.sees == View::Garage;
+    if(inGarage) return PlaceInGarage(entered, since);
     replay_place::Passing passing{};
     if(prepared.haveCar) passing = motion.Next(prepared.car.world, passed); // in every frame: the next shot begins with it
     if(prepared.sees == View::InCar || !PerEye(prepared.sees)) return;
@@ -480,12 +549,17 @@ void OnPrepared(BYTE* view, BYTE* node, scene::Pose* poses, BYTE* locals) {
         if(casterDetail == prepared.casterDetailPut) casterDetail = prepared.casterDetail;
     }
     prepared.shadows = nullptr;
+    front_end::PutBack(); // from a frame that was not drawn
     prepared.view = view;
     prepared.node = node;
     prepared.poses = poses;
+    prepared.drawn = false;
     prepared.changed = false;
     scene::ToWorld(view, *poses, prepared.game);
     prepared.gameFov = poses->fov;
+#ifdef GRID1VR_TEST_HOOKS
+    front_end::TellFrame(prepared.game, prepared.gameFov, *Floats(node, scene::kNear), *Floats(node, scene::kFar));
+#endif
     NoteRace();
     scene::Car yours;
     const bool haveYours = scene::PlayerCar(yours), follows = prepared.shown.replay && scene::ShownCar(prepared.car);
@@ -500,6 +574,7 @@ void OnPrepared(BYTE* view, BYTE* node, scene::Pose* poses, BYTE* locals) {
     detail::OnPrepared();
     wheel_rotation::OnPrepared();
     prepared.forHead = prepared.fit = detail::HeadView(prepared.game, prepared.wide);
+    if(!prepared.forHead) front_end::PutBack(); // this one is seen with GRID's own camera
     head_sound::Stand(prepared.placed && prepared.forHead ? prepared.place + 12 : nullptr, prepared.sees == View::Beside);
     if(!prepared.forHead) return;
     if(prepared.placed) { // what GRID works out from its camera after this, it does for you
@@ -677,20 +752,25 @@ bool Starting(View view) {
 Show StereoView() {
     static ULONGLONG leaving = 0;
     const race_camera::Shown& shown = prepared.shown;
-    const View view = prepared.sees;
+    // Its credits and the like GRID plays over the garage, which it goes on drawing as it was.
+    const bool film = prepared.sees == View::Garage && prepared.drawn;
+    const View view = film ? View::None : prepared.sees;
+    prepared.drawn = true;
     if(prepared.starting && Starting(view)) return Show::Before;
     if(PerEye(shownView) && !PerEye(view)) {
         const ULONGLONG now = GetTickCount64();
         if(!leaving) leaving = now;
-        if(now - leaving < (shown.none && !shown.between && GetConfig().stereoReplays ? kChanging : kPassing)) return Show::Last;
+        const bool changing = shownView != View::Garage && shown.none && !shown.between && GetConfig().stereoReplays;
+        if(now - leaving < (changing ? kChanging : kPassing)) return Show::Last;
     }
     leaving = 0;
     if(view != shownView) {
         shownView = view;
-        static constexpr const char* kSeen[] = {"none", "in the car", "outside the car", "beside the track", "on a car", "flying after a car"};
+        static constexpr const char* kSeen[] = {"none", "in the car", "outside the car", "beside the track", "on a car", "flying after a car", "in the garage"};
         const float *at = prepared.at, *box = prepared.box;
         static unsigned lines = 0;
-        if(view == View::None) Log("stereo: %s: flat screen", shown.none ? "no camera" : shown.race ? "no car" : "no race");
+        if(view == View::None) Log("stereo: %s: flat screen", film ? "a film over the menus" : shown.none ? "no camera" : shown.race ? "no car" : "no race");
+        else if(view == View::Garage) Log("stereo: the menus' garage: per eye");
         else if(lines++ < 400)
             Log("stereo: camera \"%s\" %s (%.2f, %.2f up, %.2f along it; its box %.2f..%.2f, %.2f..%.2f, %.2f..%.2f; its body %s): %s", shown.name, kSeen[int(view)],
                 at[0], at[1], at[2], box[0], box[3], box[1], box[4], box[2], box[5], prepared.car.bodyShown ? "shown" : "left out", PerEye(view) ? "per eye" : "flat screen");
@@ -741,7 +821,10 @@ void DrawHud(IDirect3DDevice9* device) {
     const bool opened = SUCCEEDED(device->BeginScene()); // fails while the game's own scene is still open
     hud_blend::Begin(device);
     if(plugin) realHudRender(plugin, nullptr);
-    if(menus) renderMenus(menus, nullptr);
+    if(menus) {
+        device->SetDepthStencilSurface(vr::HudDepth(device));
+        renderMenus(menus, nullptr);
+    }
     hud_blend::End(device);
     if(opened) device->EndScene();
     device->SetRenderTarget(0, target.Get());
@@ -801,6 +884,7 @@ void ReportTimes(double ms, double first) {
 // The game's own picture, with its own camera also where the frame was prepared for the eyes.
 uint32_t DrawFlat(BYTE* view, void* context, const scene::Pose* a, const scene::Pose* b, BYTE* node) {
     eye_motion::Forget();
+    front_end::PutBack();
     if(prepared.changed && a == prepared.poses)
         for(int i = 0; i < 2; ++i) {
             scene::Place(view, prepared.game, prepared.poses[i]);
@@ -816,9 +900,14 @@ struct DrawingMain {
 };
 #endif
 
+struct MenusCarried { // for as long as a frame is drawn
+    ~MenusCarried() { front_end::PutBack(); }
+};
+
 uint32_t __fastcall HookDraw(BYTE* view, void*, void* context, const scene::Pose* a, const scene::Pose* b, BYTE* node) {
     IDirect3DDevice9* device = ObservedDevice();
     if(eye >= 0 || !device || !b || !IsMainView(view)) return realDraw(view, nullptr, context, a, b, node);
+    const MenusCarried menus;
 #ifdef GRID1VR_TEST_HOOKS
     const DrawingMain drawing;
 #endif
@@ -838,8 +927,9 @@ uint32_t __fastcall HookDraw(BYTE* view, void*, void* context, const scene::Pose
     }
     if(prepared.newRace) vr::RecenterNext();
     prepared.newRace = false;
+    const bool garage = shownView == View::Garage;
     seated = shownView == View::InCar || (shownView == View::Riding && prepared.shown.onCar && prepared.yours);
-    if(!vr::GetStereoEyes(device, eyes, seated)) {
+    if(!vr::GetStereoEyes(device, eyes, seated, garage)) {
         detail::OnMissedFrame();
         return DrawFlat(view, context, a, b, node);
     }
@@ -892,8 +982,10 @@ uint32_t __fastcall HookDraw(BYTE* view, void*, void* context, const scene::Pose
         scene::Place(view, world, pose);
         pose.fov = 2 * std::atan((e.tanUp - e.tanDown) / 2);
         eye_motion::Before(view, index);
-        // Beside the track there is no dark cockpit around you: as bright as what you look at asks for.
-        if(index == 0) exposure::Begin(prepared.placed ? world : game, prepared.placed ? kPlaceFov : prepared.gameFov, world, e);
+        // Beside the track there is no dark cockpit around you: as bright as what you look at asks for. In the garage as bright as
+        // ahead of you, where GRID has its lights and its letters.
+        if(index == 0 && garage) exposure::Begin(prepared.place, prepared.gameFov, world, e);
+        else if(index == 0) exposure::Begin(prepared.placed ? world : game, prepared.placed ? kPlaceFov : prepared.gameFov, world, e);
         result = realDraw(view, nullptr, context, &pose, &pose, node); // sets the camera itself, through HookUpdateProjection
         cockpit_panels::End();
         exposure::End();
@@ -919,7 +1011,7 @@ uint32_t __fastcall HookDraw(BYTE* view, void*, void* context, const scene::Pose
         if(++failures <= 3) Log("stereo: copying an eye's image failed");
         return result;
     }
-    vr::MarkStereoFrame();
+    vr::MarkStereoFrame(prepared.light, garage ? &prepared.menus : nullptr);
     lastStereoTick = GetTickCount64();
     if(++stereoFrames == 1) {
         const vr::Eye& e = eyes[0];
@@ -935,6 +1027,8 @@ double EyePassMs() noexcept { return lastPassMs; }
 #ifdef GRID1VR_TEST_HOOKS
 void TestPlace(int number) noexcept { testPlace = number; }
 void TestPlaceCut(int centimetres) noexcept { kPlaceCut = centimetres / 100.0f; }
+void TestEyes(int centimetres) noexcept { testEyes = centimetres / 100.0f; }
+void TestSoft(bool soft) noexcept { testSoft = soft; }
 void TellFlight(bool tell) noexcept { tellFlight = tell; }
 void TimesFromNow() noexcept { passes = {}; }
 #endif
@@ -943,6 +1037,11 @@ bool Drawing() noexcept { return eye >= 0; }
 bool SecondEye() noexcept { return eye == 1 && OwnThread(); }
 bool Recent() noexcept { return lastStereoTick && GetTickCount64() - lastStereoTick <= 1000; }
 bool InCar() noexcept { return Recent() && PerEye(shownView) && seated; }
+#ifdef GRID1VR_TEST_HOOKS
+bool InGarage() noexcept { return shownView == View::Garage && !testSoft; }
+#else
+bool InGarage() noexcept { return shownView == View::Garage; }
+#endif
 
 bool EyeFrustum(float& sx, float& sy, float& ox, float& oy) noexcept {
     if(eye < 0 || !OwnThread()) return false;

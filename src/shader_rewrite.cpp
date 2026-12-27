@@ -52,8 +52,9 @@ const char* Unusual(DWORD parameter) {
     return nullptr;
 }
 
-// The constant table (a comment "CTAB"): the register of a float constant, or -1.
-int Constant(const DWORD* code, const char* wanted) {
+// The constant table (a comment "CTAB"): the register of what has that name in a register set, or -1.
+constexpr WORD kFloats = 2, kSamplers = 3;
+int Register(const DWORD* code, const char* wanted, WORD set) {
     if(!code || (*code != kPixel && *code != kVertex)) return -1;
     for(const DWORD* p = code + 1; (*p & 0xFFFF) == D3DSIO_COMMENT; p += 1 + ((*p >> 16) & 0x7FFF)) {
         const DWORD length = (*p >> 16) & 0x7FFF;
@@ -66,12 +67,13 @@ int Constant(const DWORD* code, const char* wanted) {
             const BYTE* entry = table + first + i * 20;
             const DWORD name = *reinterpret_cast<const DWORD*>(entry);
             const auto* words = reinterpret_cast<const WORD*>(entry + 4); // register set, register, registers
-            if(words[0] != 2 || name + nameLength + 1 > size) continue;  // 2: float
+            if(words[0] != set || name + nameLength + 1 > size) continue;
             if(!memcmp(table + name, wanted, nameLength + 1)) return words[1];
         }
     }
     return -1;
 }
+int Constant(const DWORD* code, const char* wanted) { return Register(code, wanted, kFloats); }
 
 } // namespace
 
@@ -154,12 +156,24 @@ std::vector<DWORD> ForEye(const DWORD* code, const char** problem) {
     return out;
 }
 
-std::vector<DWORD> WithoutEffects(const DWORD* code, bool bloom, const char** problem) {
-    static constexpr const char* kConstant[] = {"lagFactor", "vignetteAmount", "mixBloomAmount", "mixSofteningAmount"}; // the last two: bloom
-    std::vector<DWORD> registers;
-    for(size_t i = 0; i < (bloom ? 2 : std::size(kConstant)); ++i)
-        if(const int at = Constant(code, kConstant[i]); at >= 0) registers.push_back(DWORD(at));
-    if(registers.empty()) return {};
+std::vector<DWORD> WithoutEffects(const DWORD* code, Glow glow, const char** problem) {
+    struct Change { DWORD type, from, to; };
+    std::vector<Change> changes;
+    const auto leaveOut = [&](const char* strength) {
+        if(const int at = Constant(code, strength); at >= 0) changes.push_back({D3DSPR_CONST, DWORD(at), kZero});
+    };
+    leaveOut("lagFactor");
+    leaveOut("vignetteAmount");
+    if(glow == Glow::None) {
+        leaveOut("mixSofteningAmount");
+        leaveOut("mixBloomAmount");
+    } else if(glow == Glow::Sharp && Constant(code, "mixSofteningAmount") >= 0) { // it adds the soft picture: now the sharp one once more
+        const int soft = Register(code, "sampler2", kSamplers), softSize = Constant(code, "sampler2IDim"), sharp = Register(code, "sampler0", kSamplers), size = Constant(code, "sampler0IDim");
+        if(soft < 0 || softSize < 0 || sharp < 0 || size < 0) { *problem = "it has its pictures in other places"; return {}; }
+        changes.push_back({D3DSPR_SAMPLER, DWORD(soft), DWORD(sharp)});
+        changes.push_back({D3DSPR_CONST, DWORD(softSize), DWORD(size)});
+    }
+    if(changes.empty()) return {};
     std::vector<DWORD> out{code[0]};
     const DWORD* from = code + 1; // copied up to here
     const DWORD* p = from;
@@ -175,8 +189,8 @@ std::vector<DWORD> WithoutEffects(const DWORD* code, bool bloom, const char** pr
         }
         for(DWORD k = 1; k <= i.length; ++k) {
             if((*problem = Unusual(i.at[k])) != nullptr) return {};
-            for(const DWORD constant : registers)
-                if(Is(i.at[k], D3DSPR_CONST, constant)) out[start + k] = Redirect(i.at[k], D3DSPR_CONST, kZero);
+            for(const Change& change : changes)
+                if(Is(i.at[k], change.type, change.from)) out[start + k] = Redirect(i.at[k], change.type, change.to);
         }
     }
     out.push_back(kEnd);

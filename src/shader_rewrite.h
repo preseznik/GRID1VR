@@ -39,9 +39,11 @@ bool ReadsScreen(const DWORD* code) noexcept;
 bool AdaptsExposure(const DWORD* code) noexcept;
 // The shader for an eye; empty, with the reason, when its code is not as expected.
 std::vector<DWORD> ForEye(const DWORD* code, const char** problem);
-// The shader without the effects an eye should not have (eye_shaders.h), and without bloom when that is not
-// wanted either. Empty when it has none of them, or, with the reason, when its code is not as expected.
-std::vector<DWORD> WithoutEffects(const DWORD* code, bool bloom, const char** problem);
+// The shader without the effects an eye should not have (eye_shaders.h), and with so much of the picture's glow: all of it; as bright,
+// but from the sharp picture where GRID adds a soft one; or none. Empty when it has none of them, or, with the reason, when its code is
+// not as expected.
+enum class Glow { All, Sharp, None };
+std::vector<DWORD> WithoutEffects(const DWORD* code, Glow glow, const char** problem);
 // The vertex shader that moves by the same half pixel and hands on the depth. Empty when it is none of those, or,
 // with the reason, when its code is not as expected.
 std::vector<DWORD> WithDepth(const DWORD* code, const char** problem);

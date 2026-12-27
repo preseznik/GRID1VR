@@ -44,17 +44,38 @@ float4 bare(float4 c, float fade) { // without the sheet over it; its colours st
     const float rest = max(1 - fade, 1.0 / 256);
     return float4(c.rgb, cover(float4(min(c.rgb / rest, 1), saturate(1 - (1 - c.a) / rest))));
 }
-// Once a race is over GRID shows it as a film, with a black bar above and below. In VR they would be two beams in the
-// air. Only they, and that sheet, reach from one side of the image to the other. Their inner edge is half transparent
-// and has GRID's words on it, which stay.
+// Once a race is over, and in its menus, GRID shows a film's black bar above and below. In VR they would be two beams in the
+// air. Up there and down there only they, and that sheet, reach from one side of the image to the other. Their inner edge is
+// half transparent and has GRID's words on it, which stay. The band behind a question is in the middle, and stays too.
+float bar(int y, int2 size) {
+    const float4 left = source.Load(int3(0, y, 0)), right = source.Load(int3(size.x - 1, y, 0));
+    const bool outside = min(y, size.y - 1 - y) * 5 < size.y;
+    return outside ? min(left.a - max(left.r, max(left.g, left.b)), right.a - max(right.r, max(right.g, right.b))) : 0;
+}
+// Those words, and only they, are grey, for the dark behind them: some of it stays around them, as soft as a shadow.
+static const float2 kAround[8] = {float2(1, 0), float2(0.7, 0.7), float2(0, 1), float2(-0.7, 0.7), float2(-1, 0), float2(-0.7, -0.7), float2(0, -1), float2(0.7, -0.7)};
+float shadow(int2 here, int2 size, float fade) {
+    const float wide = max(size.y / 180.0, 1);
+    float lit = 0;
+    [unroll] for(uint i = 0; i < 24; ++i) {
+        const int2 there = here + int2(round(kAround[i % 8] * wide * (1 + i / 8) / 2));
+        const float4 c = source.Load(int3(there, 0));
+        const float dark = bar(there.y, size);
+        if(dark > fade + 0.02 && dark <= 0.98) lit += max(c.r, max(c.g, c.b));
+    }
+    return min(lit / 24 / max(1 - fade, 1.0 / 256) * 4, 0.8);
+}
 float4 shown(Corner at) {
     const int2 here = at.position.xy;
     uint width, height;
     source.GetDimensions(width, height);
-    const float4 left = source.Load(int3(0, here.y, 0)), right = source.Load(int3(width - 1, here.y, 0));
-    const float bar = min(left.a - max(left.r, max(left.g, left.b)), right.a - max(right.r, max(right.g, right.b)));
-    if(bar > 0.98 && at.fade < 0.98) return 0;
-    return bare(source.Load(int3(here, 0)), max(bar, at.fade));
+    const int2 size = int2(width, height);
+    const float dark = bar(here.y, size);
+    float4 c = dark > 0.98 && at.fade < 0.98 ? 0 : bare(source.Load(int3(here, 0)), max(dark, at.fade));
+    const int by = max(size.y / 90, 2);
+    [branch] if(at.fade < 0.98 && max(dark, max(bar(here.y - by, size), bar(here.y + by, size))) > at.fade + 0.02)
+        c.a += (1 - c.a) * shadow(here, size, at.fade);
+    return c;
 }
 float4 psAlpha(Corner at) : SV_Target { return shown(at); }
 float4 psAlphaSrgb(Corner at) : SV_Target {

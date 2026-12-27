@@ -33,6 +33,7 @@ internal sealed class LauncherSettings
     public bool CockpitStart { get; set; } = true;
     public bool SteadyCockpit { get; set; } = true;
     public bool StereoReplays { get; set; } = true; // 3D in replays: beside the track or on a car
+    public bool StereoMenus { get; set; }          // 3D in the menus: in their garage
     public bool StereoOutside { get; set; }        // 3D in the chase cameras and the views before the start too
     public bool HeadsetPause { get; set; } = true; // the race waits while nobody has the headset on
     public bool HideDriver { get; set; }
@@ -140,7 +141,7 @@ internal sealed class LauncherSettings
             ["GRID1VR_CULL_HEAD"] = Flag(DetailAllAround),
             ["GRID1VR_COCKPIT_START"] = Flag(CockpitStart),
             ["GRID1VR_STEADY_COCKPIT"] = Flag(SteadyCockpit),
-            ["GRID1VR_STEREO_REPLAYS"] = Flag(StereoReplays), ["GRID1VR_STEREO_OUTSIDE"] = Flag(StereoOutside),
+            ["GRID1VR_STEREO_REPLAYS"] = Flag(StereoReplays), ["GRID1VR_STEREO_MENUS"] = Flag(StereoMenus), ["GRID1VR_STEREO_OUTSIDE"] = Flag(StereoOutside),
             ["GRID1VR_HEADSET_PAUSE"] = Flag(HeadsetPause),
             ["GRID1VR_HIDE_DRIVER"] = Flag(HideDriver),
             ["GRID1VR_WHEEL_ROTATION"] = WheelFollows ? Number(Math.Clamp(WheelRotation, 90, 2520)) : "0",

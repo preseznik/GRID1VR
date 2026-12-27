@@ -40,4 +40,23 @@ private:
     unsigned left = 0;
 };
 
+// Whether it sits on somebody's head: for the menus that are around them only then (vr_screen.cpp).
+class Sits {
+public:
+    static constexpr ULONGLONG kRests = 1500; // milliseconds: until it has found its place there
+
+    bool Look(bool seen, ULONGLONG at) noexcept { // once a frame, as above
+        if(seen != sees) {
+            sees = seen;
+            since = at;
+        }
+        if(at - since >= (seen ? kRests : Watch::kGone)) sits = seen;
+        return sits;
+    }
+
+private:
+    bool sees = false, sits = false;
+    ULONGLONG since = 0;
+};
+
 } // namespace grid1vr::headset_worn

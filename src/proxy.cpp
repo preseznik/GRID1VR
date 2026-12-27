@@ -2,6 +2,7 @@
 #include "code_check.h"
 #include "desktop_change.h"
 #include "device_buttons.h"
+#include "front_end.h"
 #include "stay_awake.h"
 #include "game_code.h"
 #include "game_files.h"
@@ -36,6 +37,7 @@
 namespace grid1vr::test_pad { void Install() noexcept; }
 namespace grid1vr::test_wheel { void Install() noexcept; }
 namespace grid1vr::test_sandbox { void Install() noexcept; }
+namespace grid1vr::test_career { void Install() noexcept; }
 #endif
 namespace grid1vr::input { bool Install() noexcept; bool InstallPad() noexcept; }
 namespace grid1vr::crash_watch { void Install() noexcept; }
@@ -187,6 +189,7 @@ static void OnGameCodeReady() {
 #ifdef GRID1VR_TEST_HOOKS
     test_pad::Install();
     test_wheel::Install();
+    test_career::Install();
 #endif
     if(config.vr) {
         input::Install();    // the settings panel's keys stay away from the game
@@ -207,6 +210,7 @@ static void OnGameCodeReady() {
     if(!config.vr) stay_awake::Begin();
     eye_resolution::Install();
     stereo::Install();
+    front_end::Install();
     particles::Install();
     if(config.vr) race_task::Install(); // which car it is, for its seat
     head_sound::Install();

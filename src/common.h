@@ -22,6 +22,7 @@ struct Config {
     // flybys); by default those are on the flat virtual screen.
     bool stereoOutside{};
     bool stereoReplays{true}; // GRID1VR_STEREO_REPLAYS=0: instant replays, Flashback and the replay after a race are on the flat screen
+    bool stereoMenus{};       // GRID1VR_STEREO_MENUS=1: the menus are around you in their garage; else on the flat screen
     bool steadyCockpit{true}; // GRID1VR_STEADY_COCKPIT=0: the game's head and body movement in the cockpit stays
     bool cockpitStart{true};  // GRID1VR_COCKPIT_START=0: races start in the game's saved view, not the cockpit view
     bool headsetPause{true};  // GRID1VR_HEADSET_PAUSE=0: a race goes on while nobody wears the headset

@@ -4,7 +4,7 @@
 
 # GRID 1 VR
 
-Play Race Driver: GRID (2008) in your VR headset. You sit in the car with the race around you in 3D, and in replays you stand beside the track. Menus and chase cameras are on a big screen in front of you.
+Play Race Driver: GRID (2008) in your VR headset. You sit in the car with the race around you in 3D, and in replays you stand beside the track. Menus and chase cameras are on a big screen in front of you, or in 3D as well if you like.
 
 **[Download the newest version](https://github.com/preseznik/GRID1VR/releases)**
 

@@ -30,6 +30,7 @@
 #include <cmath>
 #include <cstring>
 #include <iterator>
+#include <utility>
 #include <vector>
 #include <cstdio>
 #include <shlobj.h>
@@ -54,7 +55,8 @@ struct Plane {
     UINT width{}, height{};
     ComPtr<IDirect3DTexture9> texture;
     ComPtr<IDirect3DSurface9> surface;
-    ComPtr<IDirect3DSurface9> depth;   // eyes only
+    ComPtr<IDirect3DSurface9> depth;   // the HUD's, once the menus need one
+    bool noDepth{};                    // it cannot be made
     ComPtr<ID3D12Resource> shared12;
     ComPtr<ID3D11Texture2D> shared11;
     ComPtr<ID3D11ShaderResourceView> view;
@@ -97,6 +99,7 @@ struct State {
     UINT eyeWidth{}, eyeHeight{};      // per-eye image size
     ComPtr<ID3D11VertexShader> blitVs;
     ComPtr<ID3D11PixelShader> blitPs, blitPsSrgb, blitPsAlpha, blitPsAlphaSrgb;
+    ComPtr<ID3D11BlendState> dim;       // the picture times the blend factor
     DXGI_FORMAT format{DXGI_FORMAT_UNKNOWN};
     ComPtr<IDXGIAdapter1> adapter;
     ComPtr<ID3D12Device> d3d12;
@@ -122,6 +125,9 @@ struct State {
     XrView views[2]{{XR_TYPE_VIEW}, {XR_TYPE_VIEW}};
     XrView drawn[2]{{XR_TYPE_VIEW}, {XR_TYPE_VIEW}}; // the views the eyes' images were drawn for
     bool drawnHud{}, repeated{};       // the HUD was among them; this frame shows them once more
+    float light{1}, drawnLight{1};     // how much of their light this frame's images show; and those
+    bool menus{}, drawnMenus{};        // it is the menus' garage, not a race; and those
+    HudPlace menusAt{}, drawnMenusAt{}; // where their flat parts hang there
     bool repeatScreen{};               // this frame shows the screen's last picture once more
     XrPosef head{{0, 0, 0, 1}, {0, 0, 0}};
     XrPosef reference{{0, 0, 0, 1}, {0, 0, 0}}; // recentred head pose (yaw only) in LOCAL
@@ -140,6 +146,7 @@ struct State {
     // Whether somebody wears the headset: the session's state, and what the runtime says of it by itself.
     XrSessionState state{XR_SESSION_STATE_UNKNOWN};
     bool tellsWorn{}, worn{true};
+    bool putOn{}; // just now
     // The settings panel's and the frame rate display's quads, painted on the CPU.
     CpuQuad panel{panel::kWidth, panel::kHeight, "settings panel"};
     CpuQuad sign{panel::kSignWidth, panel::kSignHeight, "waiting race's sign"};
@@ -248,6 +255,7 @@ void EyePose(const XrPosef& relative, float (&m)[16]) {
 
 // ---- setup ----
 bool metaRuntime = false; // the OpenXR runtime is Meta's (runtime name "Oculus")
+std::atomic<bool> headsetSits{false}; // on somebody's head
 bool PrepareViews();
 
 bool PrepareXr() {
@@ -434,6 +442,9 @@ bool CompileBlit() {
        !CheckHr(s.d3d11->CreatePixelShader(psAlphaSrgb->GetBufferPointer(), psAlphaSrgb->GetBufferSize(), nullptr, &s.blitPsAlphaSrgb),
                 "blit PS alpha sRGB"))
         return false;
+    D3D11_BLEND_DESC dim{};
+    dim.RenderTarget[0] = {TRUE, D3D11_BLEND_BLEND_FACTOR, D3D11_BLEND_ZERO, D3D11_BLEND_OP_ADD, D3D11_BLEND_BLEND_FACTOR, D3D11_BLEND_ZERO, D3D11_BLEND_OP_ADD, D3D11_COLOR_WRITE_ENABLE_ALL};
+    if(!CheckHr(s.d3d11->CreateBlendState(&dim, &s.dim), "blend state")) return false;
     return CheckHr(s.d3d11->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, &s.blitVs), "blit VS") &&
            CheckHr(s.d3d11->CreatePixelShader(ps->GetBufferPointer(), ps->GetBufferSize(), nullptr, &s.blitPs), "blit PS") &&
            CheckHr(s.d3d11->CreatePixelShader(psSrgb->GetBufferPointer(), psSrgb->GetBufferSize(), nullptr, &s.blitPsSrgb), "blit PS sRGB");
@@ -469,6 +480,7 @@ bool PrepareSession() {
 void ReleasePlane(Plane& plane) {
     FlushQueue(plane.texture.Get());
     plane.depth.Reset();
+    plane.noDepth = false;
     plane.surface.Reset();
     plane.texture.Reset();
     plane.view.Reset();
@@ -481,16 +493,11 @@ void ReleasePlane(Plane& plane) {
     plane.width = plane.height = 0;
 }
 
-// depthFormat != D3DFMT_UNKNOWN also creates a depth buffer of that format (eye targets).
-bool CreatePlane(IDirect3DDevice9* device, Plane& plane, UINT width, UINT height, D3DFORMAT depthFormat) {
+bool CreatePlane(IDirect3DDevice9* device, Plane& plane, UINT width, UINT height) {
     ReleasePlane(plane);
     if(!CheckHr(device->CreateTexture(width, height, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT,
                                       &plane.texture, nullptr), "plane texture") ||
        !CheckHr(plane.texture->GetSurfaceLevel(0, &plane.surface), "plane surface"))
-        return false;
-    if(depthFormat != D3DFMT_UNKNOWN &&
-       !CheckHr(device->CreateDepthStencilSurface(width, height, depthFormat, D3DMULTISAMPLE_NONE, 0, FALSE, &plane.depth, nullptr),
-                "eye depth buffer"))
         return false;
     D3D12_HEAP_PROPERTIES heap{};
     heap.Type = D3D12_HEAP_TYPE_DEFAULT;
@@ -548,8 +555,7 @@ bool CreatePlane(IDirect3DDevice9* device, Plane& plane, UINT width, UINT height
     plane.width = width;
     plane.height = height;
     memory_watch::Step(plane.name);
-    Log("VR %s plane %ux%u%s, %u swapchain images (texture format %d, %s)", plane.name, width, height,
-        plane.depth ? " with depth" : "", count, imageDesc.Format,
+    Log("VR %s plane %ux%u, %u swapchain images (texture format %d, %s)", plane.name, width, height, count, imageDesc.Format,
         typeless ? "UNORM view" : plane.decodeSrgb ? "sRGB view, decoded in shader" : "direct view");
     return true;
 }
@@ -565,7 +571,9 @@ void Blit(Plane& plane, uint32_t index, ID3D11ShaderResourceView* hud) {
     ID3D11RenderTargetView* target = plane.targets[index].Get();
     const D3D11_VIEWPORT viewport{0, 0, float(plane.width), float(plane.height), 0, 1};
     s.context->OMSetRenderTargets(1, &target, nullptr);
-    s.context->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+    const bool dimmed = &plane != &s.screen && s.drawnLight < 1;
+    const float light = s.drawnLight * s.drawnLight, factor[4] = {light, light, light, plane.keepAlpha ? light : 1}; // even to the eye
+    s.context->OMSetBlendState(dimmed ? s.dim.Get() : nullptr, factor, 0xffffffff);
     s.context->RSSetViewports(1, &viewport);
     s.context->RSSetState(nullptr);
     s.context->IASetInputLayout(nullptr);
@@ -659,7 +667,7 @@ bool StageBackBuffer(IDirect3DDevice9* device, Plane& plane) {
     D3DSURFACE_DESC desc{};
     back->GetDesc(&desc);
     const UINT width = (std::min)(desc.Width, kMaxDimension), height = (std::min)(desc.Height, kMaxDimension);
-    if((width != plane.width || height != plane.height) && !CreatePlane(device, plane, width, height, D3DFMT_UNKNOWN)) {
+    if((width != plane.width || height != plane.height) && !CreatePlane(device, plane, width, height)) {
         Fail("could not create a back buffer plane");
         return false;
     }
@@ -678,7 +686,7 @@ bool CopyScreen(IDirect3DDevice9* device, bool again) {
 bool EnsureEyes(IDirect3DDevice9* device) {
     if(s.eyes[0].width == s.eyeWidth && s.eyes[1].width == s.eyeWidth && s.eyes[0].texture && s.eyes[1].texture) return true;
     for(Plane& eye : s.eyes)
-        if(!CreatePlane(device, eye, s.eyeWidth, s.eyeHeight, D3DFMT_UNKNOWN)) {
+        if(!CreatePlane(device, eye, s.eyeWidth, s.eyeHeight)) {
             Fail("could not create the eye planes");
             return false;
         }
@@ -749,8 +757,11 @@ bool Seen() {
 // the player sits at the monitor: what waits then waits for them there, and nothing else does.
 void LookAtHeadset() {
     static headset_worn::Watch watch;
-    const bool over = s.failed || s.exiting;
-    if(GetConfig().headsetPause && !stopRequested) watch.Look(!over && Seen(), GetTickCount64());
+    static headset_worn::Sits sits;
+    const bool over = s.failed || s.exiting, seen = !over && Seen();
+    const ULONGLONG now = GetTickCount64();
+    if(sits.Look(seen, now) != headsetSits) s.putOn = headsetSits = !headsetSits;
+    if(GetConfig().headsetPause && !stopRequested) watch.Look(seen, now);
     race_pause::Headset(watch.Is(), watch.Left(), over || stopRequested);
 }
 
@@ -802,12 +813,15 @@ void FollowScreen() {
     at = {at.x + (to.x - at.x) * 0.08f, at.y + (to.y - at.y) * 0.08f, at.z + (to.z - at.z) * 0.08f};
 }
 
+// The frame before showed the menus' garage around you.
+bool InMenus() { return s.wasStereo && s.drawnMenus; }
+
 // The head pose (yaw only, full position) becomes the cockpit eyepoint; with levelHorizon off, its
-// pitch and roll too.
-void Recenter() {
+// pitch and roll too, but for the menus: their garage has a floor.
+void Recenter(bool menus) {
     const float yaw = Yaw(s.head.orientation);
     s.reference.orientation = {0, std::sin(yaw / 2), 0, std::cos(yaw / 2)};
-    if(!GetConfig().levelHorizon) s.reference.orientation = s.head.orientation;
+    if(!GetConfig().levelHorizon && !menus) s.reference.orientation = s.head.orientation;
     s.reference.position = s.head.position;
     Log("VR recentred at (%.3f, %.3f, %.3f), heading %.1f deg (frame %u)", s.head.position.x, s.head.position.y,
         s.head.position.z, yaw * 57.2958f, s.frames);
@@ -918,7 +932,7 @@ void PlacePanel() {
 
 void PollPanel() {
     if(!s.seatLoaded) LoadSeat();
-    switch(panel::Poll(s.live, s.lastStereo && s.lastStereo + 2 >= s.frames, s.seated)) {
+    switch(panel::Poll(s.live, s.lastStereo && s.lastStereo + 2 >= s.frames && !s.drawnMenus, s.seated)) {
     case panel::Event::Opened:
         PlacePanel();
         race_pause::Panel(true);
@@ -1144,11 +1158,28 @@ void PollRecenterKey() {
     s.recenterHeld = held;
 }
 
+// GRID may well be at its menus, started at the monitor, before the headset is put on. The screen, which came up around the desk, then
+// comes to the head, and the menus' garage comes up there. A race stays: you sit in its car.
+void ComeToHead() {
+    if(!GetConfig().stereoMenus || !s.screenPlaced || s.wasStereo) return;
+    constexpr float kTurn = 2 * 3.14159265f, kElsewhere = 0.5f, kTurned = kTurn / 6; // metres
+    const XrVector3f &a = s.screenAnchor.position, &h = s.head.position;
+    const float away = std::hypot(h.x - a.x, h.y - a.y, h.z - a.z), turned = std::fabs(std::remainder(Yaw(s.head.orientation) - Yaw(s.screenAnchor.orientation), kTurn));
+    if(away <= kElsewhere && turned <= kTurned) return;
+    Log("VR: the headset was put on %.2f m and %.0f degrees from where the screen is: it comes to it", away, turned * 57.2958f);
+    PlaceScreen();
+    if(panel::IsOpen()) PlacePanel();
+}
+
 void EndFrame(IDirect3DDevice9* device) {
     const bool stereo = s.stereoFrame && s.viewsValid && s.eyes[0].texture;
     s.stereoFrame = false;
-    // Leaving the cockpit for a camera outside the car (or the menus): the screen ahead of the head.
-    if(s.wasStereo && !stereo) PlaceScreen();
+    // Leaving the cockpit for a camera outside the car (or the menus): the screen ahead of the head. Leaving the menus' garage it is
+    // where that was ahead: they may be left while you look around in it.
+    if(s.wasStereo && !stereo) {
+        if(s.drawnMenus) s.screenAnchor = s.reference;
+        else PlaceScreen();
+    }
     s.wasStereo = stereo;
     XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
     XrCompositionLayerCylinderKHR cylinder{XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR};
@@ -1165,6 +1196,9 @@ void EndFrame(IDirect3DDevice9* device) {
         s.drawn[0] = s.views[0];
         s.drawn[1] = s.views[1];
         s.drawnHud = s.hudFrame;
+        s.drawnLight = s.light;
+        s.drawnMenus = s.menus;
+        s.drawnMenusAt = s.menusAt;
     }
     const bool hud = stereo && s.drawnHud && s.hud.texture;
     const bool again = s.repeatScreen;
@@ -1183,14 +1217,19 @@ void EndFrame(IDirect3DDevice9* device) {
             projection.views = projected;
             layers[layerCount++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection);
             if(hud) {
-                // In the cockpit, ahead of the recentred eyepoint and a little below it.
-                const float width = s.live.hudWidth;
+                // In the cockpit, ahead of the recentred eyepoint and a little below it. In the menus' garage before their letters.
+                const HudPlace& menus = s.drawnMenusAt;
+                const float width = s.drawnMenus ? 2 * menus.halfHeight * Shape(s.hud) : s.live.hudWidth;
                 hudQuad.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
                 hudQuad.space = s.space;
                 hudQuad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
                 hudQuad.subImage.swapchain = s.hud.swapchain;
                 hudQuad.subImage.imageRect = {{0, 0}, {int32_t(s.hud.width), int32_t(s.hud.height)}};
-                if(s.live.hudFollow > 0.5f) {
+                if(s.drawnMenus) {
+                    const XrVector3f offset = Rotate(s.reference.orientation, {menus.centre[0], menus.centre[1], menus.centre[2]});
+                    const XrQuaternionf turned = Multiply(s.reference.orientation, {std::sin(menus.up / 2), 0, 0, std::cos(menus.up / 2)});
+                    hudQuad.pose = {turned, {s.reference.position.x + offset.x, s.reference.position.y + offset.y, s.reference.position.z + offset.z}};
+                } else if(s.live.hudFollow > 0.5f) {
                     // Following the view: the same place ahead of the eyes wherever you look.
                     hudQuad.space = s.view;
                     hudQuad.pose = {{0, 0, 0, 1}, {s.live.hudSide, s.live.hudHeight, -s.live.hudDistance}};
@@ -1201,7 +1240,7 @@ void EndFrame(IDirect3DDevice9* device) {
                                              s.reference.position.z + offset.z};
                 }
                 static int placed = -1;
-                if(placed != int(s.live.hudFollow > 0.5f)) {
+                if(!s.drawnMenus && placed != int(s.live.hudFollow > 0.5f)) {
                     placed = int(s.live.hudFollow > 0.5f);
                     Log("VR: race HUD %s", placed ? "follows your view" : "fixed in the cockpit");
                 }
@@ -1212,6 +1251,7 @@ void EndFrame(IDirect3DDevice9* device) {
             const float up = std::tan(s.drawn[0].fov.angleUp), down = std::tan(s.drawn[0].fov.angleDown);
             s.shown = {{s.eyes[0].texture.Get(), s.eyes[1].texture.Get()}, up / (up - down), hud ? s.hud.texture.Get() : nullptr};
             s.shown.shape = Shape(s.hud);
+            s.shown.menus = s.drawnMenus;
             // Video memory: the menu screen's images (eye-sized) are let go a few seconds into the
             // race and made again when the menus come back.
             s.flatRun = 0;
@@ -1284,7 +1324,7 @@ void BeginFrame() {
     LARGE_INTEGER waited;
     QueryPerformanceCounter(&waited);
     static unsigned stereoBefore = 0;
-    perf_summary::OnXrFrame(state.predictedDisplayPeriod, s.stereoFrames != stereoBefore, Ms(waiting, waited), s.eyeWidth, s.eyeHeight);
+    perf_summary::OnXrFrame(state.predictedDisplayPeriod, s.stereoFrames != stereoBefore && !s.drawnMenus, Ms(waiting, waited), s.eyeWidth, s.eyeHeight);
     diagnostics::OnHeadset(Ms(waiting, waited), s.stereoFrames != stereoBefore);
     stereoBefore = s.stereoFrames;
     if(s.lastWait.QuadPart) {
@@ -1350,6 +1390,7 @@ void BeginFrame() {
         EyePose(s.head, seenFrom);
         head_sound::Head(screen, seenFrom, seenFrom);
     }
+    if(std::exchange(s.putOn, false)) ComeToHead();
     FollowScreen();
     PollRecenterKey();
     PollSeatCar();
@@ -1376,11 +1417,18 @@ IDirect3DSurface9* HudTarget(IDirect3DDevice9* device, UINT width, UINT height) 
     if(!s.prepared || s.failed || !device || !width || !height || width > kMaxDimension || height > kMaxDimension) return nullptr;
     s.hud.keepAlpha = true;
     if((s.hud.width != width || s.hud.height != height || !s.hud.texture) &&
-       (!CreatePlane(device, s.hud, width, height, D3DFMT_UNKNOWN) || !EnsureOn12(device))) {
+       (!CreatePlane(device, s.hud, width, height) || !EnsureOn12(device))) {
         ReleasePlane(s.hud);
         return nullptr;
     }
     return s.hud.surface.Get();
+}
+
+IDirect3DSurface9* HudDepth(IDirect3DDevice9* device) noexcept {
+    Plane& hud = s.hud;
+    if(device && hud.surface && !hud.depth && !hud.noDepth)
+        hud.noDepth = !CheckHr(device->CreateDepthStencilSurface(hud.width, hud.height, D3DFMT_D24S8, D3DMULTISAMPLE_NONE, 0, TRUE, &hud.depth, nullptr), "HUD depth buffer");
+    return hud.depth.Get();
 }
 
 void MarkHudFrame() noexcept { s.hudFrame = true; }
@@ -1455,6 +1503,8 @@ bool Live() noexcept {
     return s.prepared && !s.failed && !s.exiting;
 }
 
+bool Worn() noexcept { return headsetSits; }
+
 bool Paces() noexcept {
     return s.frameBegun && !s.failed && !s.exiting;
 }
@@ -1488,12 +1538,16 @@ void OnPresent(IDirect3DDevice9* device) noexcept {
         Log("VR: %u XR frames, %u submitted (%u stereo)", s.frames, s.copied, s.stereoFrames);
 }
 
-bool GetStereoEyes(IDirect3DDevice9* device, Eye (&eyes)[2], bool seated) noexcept {
+bool GetStereoEyes(IDirect3DDevice9* device, Eye (&eyes)[2], bool seated, bool menus) noexcept {
     if(!s.prepared || s.failed || s.exiting || !s.running || !s.frameBegun || !s.shouldRender || !s.viewsValid || s.flatOnly) return false;
     if(!EnsureEyes(device)) return false;
     s.seated = seated;
+    if(menus && !InMenus()) {
+        if(s.screenPlaced) s.reference = s.screenAnchor;
+        s.recenterRequested = !s.screenPlaced;
+    }
     if(s.recenterRequested && s.headValid) {
-        Recenter();
+        Recenter(menus);
         s.recenterRequested = false;
     }
     s.lastStereo = s.frames;
@@ -1506,7 +1560,6 @@ bool GetStereoEyes(IDirect3DDevice9* device, Eye (&eyes)[2], bool seated) noexce
         if(seated) relative.position = {relative.position.x + s.live.seatX, relative.position.y + s.live.seatY, relative.position.z + s.live.seatZ};
         Eye& eye = eyes[i];
         eye.target = s.eyes[i].surface.Get();
-        eye.depth = s.eyes[i].depth.Get();
         eye.width = s.eyes[i].width;
         eye.height = s.eyes[i].height;
         eye.tanLeft = std::tan(view.fov.angleLeft);
@@ -1536,7 +1589,15 @@ bool GetStereoEyes(IDirect3DDevice9* device, Eye (&eyes)[2], bool seated) noexce
     return true;
 }
 
-void MarkStereoFrame() noexcept { s.stereoFrame = true; }
+void MarkStereoFrame(float light, const HudPlace* menus) noexcept {
+    s.stereoFrame = true;
+    s.light = light;
+    s.menus = menus != nullptr;
+    if(!menus) return;
+    s.menusAt = *menus;
+    const XrVector3f& at = s.reference.position;
+    if(!InMenus()) Log("VR: the menus are where the flat screen was, at (%.2f, %.2f, %.2f), heading %.1f deg", at.x, at.y, at.z, Yaw(s.reference.orientation) * 57.2958f);
+}
 
 bool RepeatStereoFrame() noexcept {
     if(!s.prepared || s.failed || !s.wasStereo || !s.viewsValid || !s.eyes[0].texture || !s.eyes[1].texture) return false;

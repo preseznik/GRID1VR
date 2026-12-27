@@ -7,6 +7,7 @@
       <g:Option x:Name="LevelHorizon" Content="Keep the horizon level" Note="Recentring turns the view to where you look, and leaves out how your head is tilted."/>
       <g:Option x:Name="HideDriver" Content="Hide the driver" Note="The driver's body and arms are not drawn, so the only hands you see are your own."/>
       <g:Option x:Name="StereoReplays" Content="Replays in 3D" Note="In instant replays, Flashback, crash films and the replay after a race you stand beside the track or ride on the car. Off: they are on the flat screen."/>
+      <g:Option x:Name="StereoMenus" Content="Menus in 3D" Note="You are in GRID's garage, with its menus before you. Off: they are on the flat screen, as its films and loading pictures always are."/>
       <g:Option x:Name="StereoOutside" Content="Chase cameras in 3D too" Note="The chase cameras and the views before the start surround you as well. They move without you, which can be uncomfortable. Off: they are on the flat screen." Margin="0"/>
     </StackPanel></g:Section>
     <g:Section x:Name="SeatSection" Header="Seat"><StackPanel>

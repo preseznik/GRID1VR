@@ -20,7 +20,7 @@ internal static class HelpTopics
         new("Start", "First drive", s => $"""
             - Start your headset's software on the PC and put the headset where you can reach it.
             - Click **Launch VR**. If your GRID is from Steam, Steam starts by itself.
-            - GRID's menus are on a large screen ahead of you. Use them as you always do.
+            - GRID's menus are on a large screen ahead of you, or around you if you turn on **Menus in 3D** on the Cockpit page. Use them as you always do.
             - In the car the race is in 3D around you. As it starts, straight ahead is where you look at that moment. To set it again, sit as you drive, look straight ahead and press {Recentre(s)}.
             - If the seat is not right, open the settings panel with {Panel(s)} and move it.
             - Quit GRID as usual. The launcher then puts the original files back.
@@ -69,7 +69,13 @@ internal static class HelpTopics
             """),
         new("Cockpit", "Cockpit", s => $"""
             ## What is in 3D
-            The race from the cockpit, the bonnet and the bumper, and replays: there you stand beside the track or ride on the car, as GRID changes its cameras. The chase cameras, the garage and GRID's films are on the flat screen, because a camera that moves without you can be uncomfortable. Under **View** you can have the chase cameras in 3D too, or the replays on the flat screen. {Switch(s)} puts the whole race on the flat screen, and back.
+            The race from the cockpit, the bonnet and the bumper, and replays: there you stand beside the track or ride on the car, as GRID changes its cameras. The rest is on the flat screen. {Switch(s)} puts everything there, and back.
+
+            Under **View** you choose what else is in 3D:
+            - **Menus in 3D**: you are in GRID's garage. A page near you comes to you. For one farther away it is dark for a moment, and you are there.
+            - **Chase cameras in 3D too**: they move without you, which can be uncomfortable.
+
+            GRID's films are always on the flat screen.
 
             ## Seat
             Look straight ahead and press {Recentre(s)}. If you sit too low, too far back or to one side after that, hold **Ctrl** and use the numpad: 8 and 2 move you forward and back, 4 and 6 to the sides, 9 and 3 up and down, and 5 puts the seat back. The settings panel, {Panel(s)}, does the same.
@@ -79,7 +85,7 @@ internal static class HelpTopics
             GRID's steering wheel turns less than most real ones. **Turns as far as your own wheel** makes it stand as yours does, degree for degree: set the rotation to what your wheel's own software says. With a controller it turns as GRID turns it.
 
             ## If you feel unwell
-            Leave **Steady camera** and **Keep the horizon level** on, and **Chase cameras in 3D too** off. If it happens in replays, turn **Replays in 3D** off as well. Take a break as soon as you notice it. It gets easier over the first days.
+            Leave **Steady camera** and **Keep the horizon level** on, and **Chase cameras in 3D too** off. If it happens in replays or menus, turn **Replays in 3D** or **Menus in 3D** off as well. Take a break as soon as you notice it. It gets easier over the first days.
 
             ## Race HUD and menu screen
             Both are panels in the room around you. Set their distance and size here, or in the settings panel while you look at them. Parts of the race HUD you do not need can be left out in VR; on the monitor it stays whole.

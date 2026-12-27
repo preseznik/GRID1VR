@@ -1,6 +1,7 @@
 #include "common.h"
 #include "desktop_change.h"
 #include "exposure.h"
+#include "front_end.h"
 #include "head_sound.h"
 #include "input_filter.h"
 #include "memory_watch.h"
@@ -34,6 +35,10 @@ bool Pad(SHORT& stick, BYTE& go, BYTE& slow) noexcept;
 }
 namespace grid1vr::test_wheel {
 bool Present() noexcept;
+}
+namespace grid1vr::test_career {
+void Open() noexcept;
+void Film(int number) noexcept;
 }
 namespace grid1vr::crash_watch {
 void TestIn(int presents) noexcept;
@@ -86,7 +91,14 @@ constexpr struct {
     {"replays", [](Config& c, int v) { c.stereoReplays = v != 0; }},
     {"place", [](Config&, int v) { stereo::TestPlace(v); }}, // beside the track: the place of that number in the track's list
     {"place_cut", [](Config&, int v) { stereo::TestPlaceCut(v); }},
+    {"menus", [](Config& c, int v) { c.stereoMenus = v != 0; }},
+    {"eyes", [](Config&, int v) { stereo::TestEyes(v); }}, // in the menus' garage, centimetres above the floor
+    {"soft", [](Config&, int v) { stereo::TestSoft(v != 0); }},
+    {"career", [](Config&, int) { test_career::Open(); }}, // all of it, once the menus are there (test_career.cpp)
+    {"film", [](Config&, int v) { test_career::Film(v); }}, // what "View car" shows: that, a new garage, the podium, the first sponsor, a licence
     {"flight", [](Config&, int v) { stereo::TellFlight(v != 0); }},
+    {"stand", [](Config&, int v) { front_end::TestCamera(v); }}, // in the menus' garage: at that camera of it, whichever page is shown; -1 as usual
+    {"pages", [](Config&, int v) { front_end::Tell(v != 0); }}, // the menus' camera in each frame, into the log
     {"steady", [](Config& c, int v) { c.steadyCockpit = v != 0; }},
     {"near", [](Config& c, int v) { c.nearCm = unsigned(v); }},
     {"tilt", [](Config& c, int v) { c.levelCamera = v == 0; }}, // 1 as GRID has it

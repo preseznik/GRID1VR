@@ -14,6 +14,7 @@ extern "C" const unsigned grid1vr_slot_dev_CreatePixelShader, grid1vr_slot_dev_S
 namespace grid1vr::eye_shaders {
 namespace {
 
+using shader_rewrite::Glow;
 using CreateFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, const DWORD*, IDirect3DPixelShader9**);
 using SetFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, IDirect3DPixelShader9*);
 using CreateVertexFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, const DWORD*, IDirect3DVertexShader9**);
@@ -31,6 +32,7 @@ enum class Kind { Position, Exposure, Effect };
 struct Pair {
     std::atomic<IDirect3DPixelShader9*> game;
     IDirect3DPixelShader9* eye;
+    IDirect3DPixelShader9* garage; // in the menus' garage; null: as elsewhere
     Kind kind;
 };
 Pair pairs[32];
@@ -52,7 +54,16 @@ std::vector<DWORD> EyeVersion(const DWORD* code, Kind& kind, const char** proble
         return shader_rewrite::ForEye(code, problem);
     }
     kind = Kind::Effect;
-    return shader_rewrite::WithoutEffects(code, !GetConfig().noBloom, problem);
+    return shader_rewrite::WithoutEffects(code, GetConfig().noBloom ? Glow::None : Glow::All, problem);
+}
+
+// GRID adds a soft picture to that of its garage, two fifths as strong. On the letters of the menus that looks like a lens out of focus.
+IDirect3DPixelShader9* ForGarage(IDirect3DDevice9* device, const DWORD* code, Kind kind) {
+    const char* problem = nullptr;
+    IDirect3DPixelShader9* shader = nullptr;
+    if(kind != Kind::Effect || !GetConfig().stereoMenus || GetConfig().noBloom) return nullptr;
+    const std::vector<DWORD> sharp = shader_rewrite::WithoutEffects(code, Glow::Sharp, &problem);
+    return !sharp.empty() && SUCCEEDED(realCreate(device, sharp.data(), &shader)) ? shader : nullptr;
 }
 
 void Add(IDirect3DDevice9* device, IDirect3DPixelShader9* game, const DWORD* code) {
@@ -70,6 +81,7 @@ void Add(IDirect3DDevice9* device, IDirect3DPixelShader9* game, const DWORD* cod
         return;
     }
     pairs[n].eye = eye;
+    pairs[n].garage = ForGarage(device, code, kind);
     pairs[n].kind = kind;
     pairs[n].game.store(game);
     pairCount.store(n + 1);
@@ -114,7 +126,7 @@ HRESULT STDMETHODCALLTYPE HookSet(IDirect3DDevice9* device, IDirect3DPixelShader
             Log("eye shaders: in use; %u find positions, %u adapt the picture's brightness (in the first eye), %u leave out an effect%s", made[int(Kind::Position)],
                 made[int(Kind::Exposure)], made[int(Kind::Effect)], GetConfig().noBloom ? " (bloom too)" : "");
         told = true;
-        shader = pair.eye;
+        shader = pair.garage && stereo::InGarage() ? pair.garage : pair.eye;
         break;
     }
     current = shader;

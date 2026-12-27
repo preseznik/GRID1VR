@@ -201,6 +201,12 @@ struct Output {
         Put(device, sign.Get(), {{0, 0, LONG(panel::kSignWidth), LONG(panel::kSignHeight)}, {x, y, x + w, y + h}}, true);
     }
 
+    // What the player wants to see of the race. Where that is nothing, still the left eye of the menus.
+    static unsigned Mode(const vr::Shown& shown) {
+        const unsigned mode = GetConfig().mirror;
+        return shown.menus && mode > 2 ? 1 : mode;
+    }
+
     // The window's picture of this frame, from what VR shows (or `own`). GRID's device is left as it was.
     void Compose(IDirect3DDevice9* device, const vr::Shown& shown, bool own, const panel::Sign& says) {
         ComPtr<IDirect3DSurface9> target, depth;
@@ -242,7 +248,7 @@ struct Output {
             Check(device->Clear(0, nullptr, D3DCLEAR_TARGET, 0xff000000, 1, 0), "clear");
             Check(device->BeginScene(), "begin");
             open = true;
-            const unsigned mode = GetConfig().mirror;
+            const unsigned mode = Mode(shown);
             D3DSURFACE_DESC size{};
             if(shown.eyes[0]) shown.eyes[0]->GetLevelDesc(0, &size);
             else shown.screen->GetLevelDesc(0, &size);
@@ -297,7 +303,7 @@ struct Output {
         }
         if(!swap) Start(device, d, vr::Live() ? inside : SIZE{});
         if(d.Width != width || d.Height != height) Check(E_UNEXPECTED, "back buffer size changed");
-        const bool nothing = shown.eyes[0] && GetConfig().mirror > 2 && !says;
+        const bool nothing = shown.eyes[0] && Mode(shown) > 2 && !says;
         if(nothing && dark) return;
         if(own) {
             if(!(shown.screen = Own(device, back.Get(), d))) return;

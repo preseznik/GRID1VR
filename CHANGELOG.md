@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- **Menus in 3D**: stand in GRID's garage with its menus before you, and walk around your car in the paint shop. It is off at first. You find it on the Cockpit page, under View. GRID's films stay on the big screen.
+
 ## 0.1.3
 
 - **Take the headset off, and the race waits.** Put it on again, and three seconds later you drive on. A race against people online does not wait. You can turn it off on the Drive page.

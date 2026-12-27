@@ -9,6 +9,7 @@ struct HudPlace {
     float centre[3];  // right, up and back from the cockpit's middle, or from the eyes when it goes with them; metres
     float halfHeight; // metres
     bool follows;     // it goes with the eyes
+    float up = 0;     // turned back by this much, to eyes that look up to it; radians
 };
 
 // How a race was last drawn: what it takes to find a place on the panel for something on GRID's flat screen.

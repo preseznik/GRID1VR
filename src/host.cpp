@@ -64,6 +64,7 @@ Config LoadConfig() {
     c.stereo = !(GetEnvironmentVariableW(L"GRID1VR_STEREO", stereo, 4) == 1 && stereo[0] == L'0');
     c.stereoOutside = EnvNumber(L"GRID1VR_STEREO_OUTSIDE", 0) != 0;
     c.stereoReplays = EnvNumber(L"GRID1VR_STEREO_REPLAYS", 1) != 0;
+    c.stereoMenus = EnvNumber(L"GRID1VR_STEREO_MENUS", 0) != 0;
     c.steadyCockpit = EnvNumber(L"GRID1VR_STEADY_COCKPIT", 1) != 0;
     c.cockpitStart = EnvNumber(L"GRID1VR_COCKPIT_START", 1) != 0;
     c.headsetPause = EnvNumber(L"GRID1VR_HEADSET_PAUSE", 1) != 0;
