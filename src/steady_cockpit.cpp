@@ -1,14 +1,21 @@
 #include "steady_cockpit.h"
 #include "matrix.h"
 #include <algorithm>
+#include <atomic>
+#include <iterator>
 
 namespace grid1vr::steady_cockpit {
+
+using car_forces::Forces;
+
 namespace {
 
 constexpr float kDegrees = 57.2957795f;
 constexpr float kJump = 0.3f;         // metres away from the average: another camera
 constexpr float kTurnCosine = 0.866f; // 30 degrees, likewise
 constexpr double kSeconds = 1.0;      // the average's time constant
+constexpr double kLongMemory = 30;    // seconds: a place the camera rests at is the average over as many, so it hardly moves any more
+constexpr float kSamePlace = 0.15f, kSameTurn = 15; // metres and degrees: further GRID's camera does not lean from where it rests
 // Between two cameras on the car (bumper, bonnet) the game's own glides over. It has got there when it is
 // slower than this, in metres and degrees a second; the eyes do not wait longer for it than kLongest.
 constexpr double kStill = 1.3, kStillTurn = 90, kLongest = 0.6;
@@ -21,6 +28,21 @@ float before[16]{}; // the game's own in the last frame
 bool have = false, moving = false;
 LARGE_INTEGER last{}, moved{};
 
+// Where the camera rests, for each car (told by its body's size) and each of its places. After a look back, a replay or
+// the pause menu the eyes are there again at once, also when GRID's camera leans at that moment.
+struct Rest {
+    float box[6];
+    float place[16];
+    double calm; // seconds it was seen at rest
+};
+Rest rests[12]{};
+unsigned known = 0;
+int rest = -1;   // the one that `smooth` is
+double calm = 0; // and how long it was seen
+#ifdef GRID1VR_TEST_HOOKS
+std::atomic<bool> tellLean{false};
+#endif
+
 float Distance(const float* a, const float* b) {
     const float d[3] = {a[12] - b[12], a[13] - b[13], a[14] - b[14]};
     return std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
@@ -28,6 +50,46 @@ float Distance(const float* a, const float* b) {
 float Angle(const float* a, const float* b) { // between the back axes, degrees
     const float cosine = a[8] * b[8] + a[9] * b[9] + a[10] * b[10];
     return std::acos((std::max)(-1.0f, (std::min)(1.0f, cosine))) * kDegrees;
+}
+
+bool SameCar(const Rest& of, const scene::Car& car) {
+    for(int i = 0; i < 3; ++i)
+        if(std::fabs(of.box[i] - car.boxMin[i]) > 0.005f || std::fabs(of.box[3 + i] - car.boxMax[i]) > 0.005f) return false;
+    return true;
+}
+
+// The game's camera has come to a place in the car.
+void Arrive(const scene::Car& car, const float* local) {
+    memcpy(smooth, local, sizeof smooth);
+    rest = -1;
+    calm = 0;
+    for(unsigned i = 0; i < (std::min)(known, unsigned(std::size(rests))); ++i) {
+        if(!SameCar(rests[i], car) || Distance(rests[i].place, local) > kSamePlace || Angle(rests[i].place, local) > kSameTurn) continue;
+        memcpy(smooth, rests[i].place, sizeof smooth);
+        calm = rests[i].calm;
+        rest = int(i);
+        return;
+    }
+}
+
+void Follow(const float* local, float share) {
+    for(int i = 0; i < 15; ++i)
+        if(i % 4 != 3) smooth[i] += (local[i] - smooth[i]) * share;
+    matrix::Orthonormalize(smooth);
+}
+
+// It rests there: the average of all the time it was seen to.
+void Learn(const scene::Car& car, const float* local, double elapsed) {
+    calm = (std::min)(calm + elapsed, kLongMemory);
+    Follow(local, float((std::min)(1.0, elapsed / (std::max)(calm, kSeconds))));
+    if(calm < kSeconds) return;
+    if(rest < 0) {
+        rest = int(known++ % std::size(rests)); // the oldest goes
+        memcpy(rests[rest].box, car.boxMin, sizeof car.boxMin);
+        memcpy(rests[rest].box + 3, car.boxMax, sizeof car.boxMax);
+    }
+    memcpy(rests[rest].place, smooth, sizeof smooth);
+    rests[rest].calm = calm;
 }
 
 // A camera at the same place that looks the same way along the car's floor.
@@ -70,7 +132,7 @@ void Reset() noexcept {
 
 void LevelTurn(float (&turn)[16]) noexcept { memcpy(turn, level, sizeof turn); }
 
-void Apply(const scene::Car& car, float (&world)[16], bool held) noexcept {
+void Apply(const scene::Car& car, float (&world)[16], bool held, Forces forces) noexcept {
     if(!matrix::Finite(car.world) || !matrix::Finite(world)) return;
     float body[16], toBody[16], local[16];
     memcpy(body, car.world, sizeof body);
@@ -90,7 +152,7 @@ void Apply(const scene::Car& car, float (&world)[16], bool held) noexcept {
         static bool told = false;
         if(!told) Log("steady camera: %s", GetConfig().steadyCockpit ? "on (GRID1VR_STEADY_COCKPIT=0 turns it off)" : "off, GRID moves it");
         told = true;
-        memcpy(smooth, local, sizeof smooth);
+        Arrive(car, local);
         have = true;
         moving = false;
     } else if(held) {
@@ -102,15 +164,14 @@ void Apply(const scene::Car& car, float (&world)[16], bool held) noexcept {
         if((Distance(local, before) < kStill * elapsed && Angle(local, before) < kStillTurn * elapsed) || waited > kLongest) {
             static unsigned jumps = 0;
             if(jumps++ < 20) Log("steady camera: another place in the car (%.2f m, %.0f degrees, there after %.0f ms)", Distance(local, smooth), Angle(local, smooth), waited * 1000);
-            memcpy(smooth, local, sizeof smooth);
+            Arrive(car, local);
             moving = false;
         }
-    } else {
-        const float share = float(1 - std::exp(-elapsed / kSeconds));
-        for(int i = 0; i < 15; ++i)
-            if(i % 4 != 3) smooth[i] += (local[i] - smooth[i]) * share;
-        matrix::Orthonormalize(smooth);
-    }
+    } else if(forces == Forces::None) {
+        Learn(car, local, elapsed);
+    } else if(forces == Forces::Unknown && rest < 0) {
+        Follow(local, float(1 - std::exp(-elapsed / kSeconds)));
+    } // else it leans, and the eyes stay
     memcpy(before, local, sizeof before);
     if(!moving && !held && GetConfig().steadyCockpit) Report(local);
 
@@ -121,6 +182,20 @@ void Apply(const scene::Car& car, float (&world)[16], bool held) noexcept {
     matrix::Multiply(level, pose, turned);
     for(int i = 0; i < 15; ++i)
         if(i % 4 != 3) world[i] = turned[i]; // the fourth column stays the game's
+#ifdef GRID1VR_TEST_HOOKS
+    if(tellLean) {
+        float eyes[16];
+        matrix::Multiply(world, toBody, eyes);
+        const auto up = [](const float* m) { return std::asin(std::clamp(m[9], -1.0f, 1.0f)) * kDegrees; };
+        const auto side = [](const float* m) { return std::atan2(m[8], m[10]) * kDegrees; };
+        Log("lean: %.4f %d %.2f  %.4f %.4f %.4f %.2f %.2f  %.4f %.4f %.4f %.2f %.2f  %.2f", elapsed, int(forces), car_forces::Pull(), local[12], local[13], local[14], up(local), side(local),
+            eyes[12], eyes[13], eyes[14], up(eyes), side(eyes), std::asin(std::clamp(body[9], -1.0f, 1.0f)) * kDegrees);
+    }
+#endif
 }
+
+#ifdef GRID1VR_TEST_HOOKS
+void TellLean(bool tell) noexcept { tellLean = tell; }
+#endif
 
 } // namespace grid1vr::steady_cockpit

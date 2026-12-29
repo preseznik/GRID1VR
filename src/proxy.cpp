@@ -1,4 +1,5 @@
 #include "common.h"
+#include "car_forces.h"
 #include "code_check.h"
 #include "desktop_change.h"
 #include "device_buttons.h"
@@ -214,6 +215,7 @@ static void OnGameCodeReady() {
     particles::Install();
     if(config.vr) race_task::Install(); // which car it is, for its seat
     head_sound::Install();
+    car_forces::Install();
     race_pause::Install();
     wheel_rotation::Install();
     cockpit_start::Install();

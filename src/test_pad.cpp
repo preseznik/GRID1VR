@@ -7,6 +7,7 @@
 #include "memory_watch.h"
 #include "race_pause.h"
 #include "race_task.h"
+#include "steady_cockpit.h"
 #include "stereo.h"
 #include <MinHook.h>
 #include <xinput.h>
@@ -100,6 +101,7 @@ constexpr struct {
     {"stand", [](Config&, int v) { front_end::TestCamera(v); }}, // in the menus' garage: at that camera of it, whichever page is shown; -1 as usual
     {"pages", [](Config&, int v) { front_end::Tell(v != 0); }}, // the menus' camera in each frame, into the log
     {"steady", [](Config& c, int v) { c.steadyCockpit = v != 0; }},
+    {"lean", [](Config&, int v) { steady_cockpit::TellLean(v != 0); }}, // how GRID moves the driver's head, and where the eyes stay
     {"near", [](Config& c, int v) { c.nearCm = unsigned(v); }},
     {"tilt", [](Config& c, int v) { c.levelCamera = v == 0; }}, // 1 as GRID has it
     {"panels", [](Config& c, int v) { c.cockpitPanels = unsigned(v); }},

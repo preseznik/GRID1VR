@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.5
+
+- **Fixed: the view moved as you braked hard**, also with Steady camera on.
+- **Fixed: a wheel could not leave the replay after a race.** The button you set for Back in the menus now does it too.
+
 ## 0.1.4
 
 - **Menus in 3D**: stand in GRID's garage with its menus before you, and walk around your car in the paint shop. It is off at first. You find it on the Cockpit page, under View. GRID's films stay on the big screen.

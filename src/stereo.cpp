@@ -943,7 +943,8 @@ uint32_t __fastcall HookDraw(BYTE* view, void*, void* context, const scene::Pose
     const float(&game)[16] = prepared.game;
     float head[16];
     memcpy(head, prepared.placed ? prepared.place : game, sizeof head);
-    if(shownView == View::InCar || shownView == View::Riding) steady_cockpit::Apply(prepared.car, head, race_pause::Held());
+    if(shownView == View::InCar || shownView == View::Riding)
+        steady_cockpit::Apply(prepared.car, head, race_pause::Held() || prepared.shown.paused, car_forces::Now());
     float level[16];
     steady_cockpit::LevelTurn(level);
     // The first frame in 3D was still prepared for GRID's own view: that is much less than you see, and beside the

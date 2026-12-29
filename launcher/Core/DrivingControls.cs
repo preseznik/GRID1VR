@@ -39,7 +39,7 @@ internal sealed class DrivingControls
         new("Driving", "", ["Steer Left", "Steer Right", "Accelerate", "Brake", "Hand Brake", "Gear Up", "Gear Down"]),
         new("Shifter", "For a lever with a place for every gear. GRID drives with it when its gears are set to manual.", ["Gear 1", "Gear 2", "Gear 3", "Gear 4", "Gear 5", "Gear 6", "Gear Reverse"]),
         new("Views", "Change the camera, look around, Flashback and pause.", ["Change View", "Look Back", "Look Left", "Look Right", "Instant Replay", "Pause"]),
-        new("Menus", "GRID's menus from the wheel, so your hands stay on it.", ["Menu Up", "Menu Down", "Menu Left", "Menu Right", "Menu Select", "Menu Back", "Menu Button3", "Menu Button4"]),
+        new("Menus", "GRID's menus from the wheel, so your hands stay on it. Back also ends a replay.", ["Menu Up", "Menu Down", "Menu Left", "Menu Right", "Menu Select", "Menu Back", "Menu Button3", "Menu Button4"]),
     ];
     public static readonly string[] Actions = [.. Groups.SelectMany(g => g.Actions)];
     public static string Label(string action) => action switch
@@ -295,8 +295,8 @@ internal sealed class DrivingControls
             if (axes.Count == 0) axes.Add(new XElement("Axis", new XAttribute("axisName", "unmapped"), new XAttribute("deviceName", ControlNames.Keyboard), new XAttribute("baseCalibration", ControlNames.Pedal)));
             return new XElement("Action", new XAttribute("actionName", name), axes);
         }
-        // Too long: first without the keys of the garage's camera, then without those of the instant replay's bar.
-        foreach (var leaveOut in new Func<string, bool>[] { _ => false, name => Place(name) is "Fe " or "Temp ", name => Place(name) is "Fe " or "Temp " or "Replay " })
+        // Too long: first without the keys of the garage's camera, then without those of the instant replay's bar. Its way out goes last.
+        foreach (var leaveOut in new Func<string, bool>[] { _ => false, name => Place(name) is "Fe " or "Temp ", name => Place(name) is "Fe " or "Temp " or "Replay " && name != ReplayExit, name => Place(name) is "Fe " or "Temp " or "Replay " })
             if ("<?xml version=\"1.0\" encoding=\"UTF-8\" ?>" + new XElement("ActionMap", AllActions.Select(name => Action(name, leaveOut(name)))).ToString(SaveOptions.DisableFormatting) is var text && Encoding.UTF8.GetByteCount(text) < SchemeRoom) return text;
         return null;
     }
@@ -326,6 +326,23 @@ internal sealed class DrivingControls
                 else axis.SetAttributeValue("axisName", "unmapped");
             }
         }
+        BackEndsReplays(map);
+    }
+
+    // GRID leaves a replay, also the one after a race, by an action of its own, and its files have only Esc for that with
+    // a wheel. So the button that goes back in the menus does it too, unless it does something else in a replay.
+    private const string ReplayExit = "Replay Exit";
+    private static void BackEndsReplays(XDocument map)
+    {
+        static bool Set(XElement axis) => (string?)axis.Attribute("axisName") is not (null or "unmapped");
+        static bool Same(XElement one, XElement other) => new[] { "axisName", "deviceName" }.All(a => string.Equals((string?)one.Attribute(a), (string?)other.Attribute(a), StringComparison.OrdinalIgnoreCase));
+        List<XElement> Of(Func<string, bool> which) => [.. map.Root!.Elements("Action").Where(a => which((string?)a.Attribute("actionName") ?? "")).Elements("Axis").Where(Set)];
+        var replay = Of(name => Place(name) == "Replay ");
+        var back = Of(name => name == "Menu Back").Where(axis => (string?)axis.Attribute("deviceName") != ControlNames.Keyboard && !replay.Any(other => Same(axis, other))).ToList();
+        if (back.Count == 0) return;
+        var exit = map.Root!.Elements("Action").FirstOrDefault(a => (string?)a.Attribute("actionName") == ReplayExit);
+        if (exit is null) map.Root.Add(exit = new XElement("Action", new XAttribute("actionName", ReplayExit)), new XText("\r\n"));
+        exit.ReplaceNodes(back.Concat(exit.Elements("Axis").Where(Set)).SelectMany(axis => new object[] { new XText("\r\n\t\t"), new XElement(axis) }).Append(new XText("\r\n\t")).ToList());
     }
     private static string Place(string action) => new[] { "Menu ", "Replay ", "Text Entry ", "Fe ", "Temp " }.FirstOrDefault(p => action.StartsWith(p, StringComparison.Ordinal)) ?? "";
     // The two sides of an axis are two inputs; a pedal is all of it.
