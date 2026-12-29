@@ -2,7 +2,7 @@
 
 ## 0.1.5
 
-- **Fixed: the view moved as you braked hard**, also with Steady camera on.
+- **Fixed: the view moved as you braked hard**, even with Steady camera on. It now stays in place.
 - **Fixed: a wheel could not leave the replay after a race.** The button you set for Back in the menus now does it too.
 
 ## 0.1.4
