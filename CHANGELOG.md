@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.6
+
+- **Your wheel now works in replays and Flashbacks.** The Flashback button takes you back into the race, the brake and throttle rewind and fast forward, Select plays and pauses, and look left and right change the view.
+
 ## 0.1.5
 
 - **Fixed: the view moved as you braked hard**, even with Steady camera on. It now stays in place.

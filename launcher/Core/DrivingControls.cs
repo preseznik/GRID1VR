@@ -38,8 +38,8 @@ internal sealed class DrivingControls
     [
         new("Driving", "", ["Steer Left", "Steer Right", "Accelerate", "Brake", "Hand Brake", "Gear Up", "Gear Down"]),
         new("Shifter", "For a lever with a place for every gear. GRID drives with it when its gears are set to manual.", ["Gear 1", "Gear 2", "Gear 3", "Gear 4", "Gear 5", "Gear 6", "Gear Reverse"]),
-        new("Views", "Change the camera, look around, Flashback and pause.", ["Change View", "Look Back", "Look Left", "Look Right", "Instant Replay", "Pause"]),
-        new("Menus", "GRID's menus from the wheel, so your hands stay on it. Back also ends a replay.", ["Menu Up", "Menu Down", "Menu Left", "Menu Right", "Menu Select", "Menu Back", "Menu Button3", "Menu Button4"]),
+        new("Views", "Change the camera, look around, Flashback and pause. In a replay, Flashback takes you back into the race, and the pedals rewind and fast forward.", ["Change View", "Look Back", "Look Left", "Look Right", "Instant Replay", "Pause"]),
+        new("Menus", "GRID's menus from the wheel, so your hands stay on it. In a replay, Select pauses and Back leaves it.", ["Menu Up", "Menu Down", "Menu Left", "Menu Right", "Menu Select", "Menu Back", "Menu Button3", "Menu Button4"]),
     ];
     public static readonly string[] Actions = [.. Groups.SelectMany(g => g.Actions)];
     public static string Label(string action) => action switch
@@ -284,6 +284,13 @@ internal sealed class DrivingControls
         "Fe View Tweak Left", "Fe View Tweak Right", "Fe View Tweak Up", "Fe View Tweak Down", "Temp Left Shoulder", "Temp Right Shoulder",
     ];
 
+    // The garage's camera, then a replay's: GRID can be played without them, or from its menus.
+    private static readonly string[][] Spare =
+    [
+        ["Fe View Tweak Left", "Fe View Tweak Right", "Fe View Tweak Up", "Fe View Tweak Down", "Temp Left Shoulder", "Temp Right Shoulder"],
+        ["Replay Next Lap", "Replay Previous Lap", "Replay Save"], ["Replay Next Camera", "Replay Prev Camera"], ["Replay Rewind", "Replay Fast Forward", "Replay Pause"], ["Replay Jump In"], ["Replay Exit"],
+    ];
+
     // A scheme the way GRID writes it into a save: every action, also one without a control. In a race GRID looks
     // each of them up and crashes over one that is not there. Null: it is longer than GRID has room for.
     private static string? Compact(XDocument scheme)
@@ -295,9 +302,9 @@ internal sealed class DrivingControls
             if (axes.Count == 0) axes.Add(new XElement("Axis", new XAttribute("axisName", "unmapped"), new XAttribute("deviceName", ControlNames.Keyboard), new XAttribute("baseCalibration", ControlNames.Pedal)));
             return new XElement("Action", new XAttribute("actionName", name), axes);
         }
-        // Too long: first without the keys of the garage's camera, then without those of the instant replay's bar. Its way out goes last.
-        foreach (var leaveOut in new Func<string, bool>[] { _ => false, name => Place(name) is "Fe " or "Temp ", name => Place(name) is "Fe " or "Temp " or "Replay " && name != ReplayExit, name => Place(name) is "Fe " or "Temp " or "Replay " })
-            if ("<?xml version=\"1.0\" encoding=\"UTF-8\" ?>" + new XElement("ActionMap", AllActions.Select(name => Action(name, leaveOut(name)))).ToString(SaveOptions.DisableFormatting) is var text && Encoding.UTF8.GetByteCount(text) < SchemeRoom) return text;
+        // Too long: without what is missed least, one after the other. The way out of a replay goes last.
+        for (var left = 0; left <= Spare.Length; ++left)
+            if ("<?xml version=\"1.0\" encoding=\"UTF-8\" ?>" + new XElement("ActionMap", AllActions.Select(name => Action(name, Spare[..left].Any(names => names.Contains(name))))).ToString(SaveOptions.DisableFormatting) is var text && Encoding.UTF8.GetByteCount(text) < SchemeRoom) return text;
         return null;
     }
 
@@ -308,6 +315,7 @@ internal sealed class DrivingControls
     // for an action that only got a button.
     private static void Fill(XDocument map, List<DrivingBinding> bindings)
     {
+        var pedals = InReplays.Where(r => r.Pedal).ToDictionary(r => r.To, r => On(map, r.From).Select(axis => new XElement(axis)).ToList());
         foreach (var action in bindings.GroupBy(b => b.Action))
         {
             var element = map.Root!.Elements("Action").FirstOrDefault(a => (string?)a.Attribute("actionName") == action.Key);
@@ -326,29 +334,48 @@ internal sealed class DrivingControls
                 else axis.SetAttributeValue("axisName", "unmapped");
             }
         }
-        BackEndsReplays(map);
+        FillReplays(map, pedals);
     }
 
-    // GRID leaves a replay, also the one after a race, by an action of its own, and its files have only Esc for that with
-    // a wheel. So the button that goes back in the menus does it too, unless it does something else in a replay.
-    private const string ReplayExit = "Replay Exit";
-    private static void BackEndsReplays(XDocument map)
+    // In a replay and a Flashback GRID goes by actions of their own. For a wheel its files have only the F keys and Esc for
+    // most of them, and the pedals only of the wheels it knows. So what is on a control in the race or in the menus is there
+    // what fits it, unless that control does something else in a replay already. The first ones matter most.
+    private static readonly (string From, string To, bool Pedal)[] InReplays =
+    [
+        ("Menu Back", "Replay Exit", false), ("Instant Replay", "Replay Jump In", false), ("Menu Select", "Replay Pause", false),
+        ("Accelerate", "Replay Fast Forward", true), ("Brake", "Replay Rewind", true), ("Look Left", "Replay Prev Camera", false), ("Look Right", "Replay Next Camera", false),
+    ];
+    private const decimal PedalAtRest = .1m; // a pedal that does not come back all the way must not rewind the film
+    // pedals: what was on the pedals before, for each action of a replay. GRID has the same there, and that goes with them.
+    private static void FillReplays(XDocument map, Dictionary<string, List<XElement>> pedals)
     {
-        static bool Set(XElement axis) => (string?)axis.Attribute("axisName") is not (null or "unmapped");
-        static bool Same(XElement one, XElement other) => new[] { "axisName", "deviceName" }.All(a => string.Equals((string?)one.Attribute(a), (string?)other.Attribute(a), StringComparison.OrdinalIgnoreCase));
-        List<XElement> Of(Func<string, bool> which) => [.. map.Root!.Elements("Action").Where(a => which((string?)a.Attribute("actionName") ?? "")).Elements("Axis").Where(Set)];
-        var replay = Of(name => Place(name) == "Replay ");
-        var back = Of(name => name == "Menu Back").Where(axis => (string?)axis.Attribute("deviceName") != ControlNames.Keyboard && !replay.Any(other => Same(axis, other))).ToList();
-        if (back.Count == 0) return;
-        var exit = map.Root!.Elements("Action").FirstOrDefault(a => (string?)a.Attribute("actionName") == ReplayExit);
-        if (exit is null) map.Root.Add(exit = new XElement("Action", new XAttribute("actionName", ReplayExit)), new XText("\r\n"));
-        exit.ReplaceNodes(back.Concat(exit.Elements("Axis").Where(Set)).SelectMany(axis => new object[] { new XText("\r\n\t\t"), new XElement(axis) }).Append(new XText("\r\n\t")).ToList());
+        foreach (var (from, to, _) in InReplays.Where(r => r.Pedal))
+            foreach (var axis in On(map, to).Where(axis => pedals[to].Any(old => Same(axis, old) && !On(map, from).Any(now => Same(now, old)))).ToList()) axis.Remove();
+        foreach (var (from, to, pedal) in InReplays)
+        {
+            var taken = map.Root!.Elements("Action").Select(a => (string?)a.Attribute("actionName") ?? "").Where(name => Place(name) == "Replay ").SelectMany(name => On(map, name)).ToList();
+            var added = On(map, from).Where(axis => !taken.Any(other => Same(axis, other)) && (pedal || !ControlNames.IsAxis((string?)axis.Attribute("axisName") ?? ""))).Select(axis => new XElement(axis)).ToList(); // a stick is moved too easily for the others
+            if (added.Count == 0) continue;
+            foreach (var axis in added.Where(axis => axis.Attribute("deadZone") is not null))
+                axis.SetAttributeValue("deadZone", Share(Math.Max(Share(axis, "deadZone", 0), Math.Min(PedalAtRest, Share(axis, "saturation", 1) / 2))));
+            var action = map.Root!.Elements("Action").FirstOrDefault(a => (string?)a.Attribute("actionName") == to);
+            if (action is null) map.Root.Add(action = new XElement("Action", new XAttribute("actionName", to)), new XText("\r\n"));
+            action.ReplaceNodes(added.Concat(On(map, to, keys: true)).SelectMany(axis => new object[] { new XText("\r\n\t\t"), new XElement(axis) }).Append(new XText("\r\n\t")).ToList());
+        }
     }
+    // What is on an action, of the controllers or with the keyboard's keys.
+    private static List<XElement> On(XDocument map, string action, bool keys = false) =>
+        [.. map.Root!.Elements("Action").Where(a => (string?)a.Attribute("actionName") == action).Elements("Axis").Where(a => (string?)a.Attribute("axisName") is not (null or "unmapped") && (keys || (string?)a.Attribute("deviceName") != ControlNames.Keyboard))];
+    private static bool Same(XElement one, XElement other) =>
+        (string?)one.Attribute("axisName") == (string?)other.Attribute("axisName") && string.Equals((string?)one.Attribute("deviceName"), (string?)other.Attribute("deviceName"), StringComparison.OrdinalIgnoreCase)
+        && SameSide((string?)one.Attribute("baseCalibration"), (string?)other.Attribute("baseCalibration"));
+    private static decimal Share(XElement axis, string name, decimal usual) => decimal.TryParse((string?)axis.Attribute(name), NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ? value : usual;
     private static string Place(string action) => new[] { "Menu ", "Replay ", "Text Entry ", "Fe ", "Temp " }.FirstOrDefault(p => action.StartsWith(p, StringComparison.Ordinal)) ?? "";
     // The two sides of an axis are two inputs; a pedal is all of it.
     private static bool Uses(XElement axis, DrivingBinding b) =>
         (string?)axis.Attribute("axisName") == b.Input && string.Equals((string?)axis.Attribute("deviceName"), b.Device, StringComparison.OrdinalIgnoreCase)
-        && (!b.IsAxis || (string?)axis.Attribute("baseCalibration") is var reads && (reads == b.Reads || reads is ControlNames.Pedal or ControlNames.PedalInverted || b.Reads is ControlNames.Pedal or ControlNames.PedalInverted));
+        && (!b.IsAxis || SameSide((string?)axis.Attribute("baseCalibration"), b.Reads));
+    private static bool SameSide(string? one, string? other) => one == other || one is ControlNames.Pedal or ControlNames.PedalInverted || other is ControlNames.Pedal or ControlNames.PedalInverted;
     private static XElement Axis(DrivingBinding b)
     {
         var axis = new XElement("Axis", new XAttribute("axisName", b.Input), new XAttribute("deviceName", b.Device), new XAttribute("baseCalibration", b.Reads));
